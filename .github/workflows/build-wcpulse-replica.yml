@@ -1,0 +1,99 @@
+name: Build WCPulse Replica
+
+on:
+  workflow_dispatch:
+    inputs:
+      wcb_ref:
+        description: Source branch or tag in private wcb
+        required: true
+        default: main
+      publish_to_wcb:
+        description: Publish build outputs to a GitHub Release in wcb
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check source-read credential
+        env:
+          WCB_READ_TOKEN: ${{ secrets.WCB_READ_TOKEN }}
+        run: |
+          if [ -z "$WCB_READ_TOKEN" ]; then
+            echo "Missing wmzz Actions secret WCB_READ_TOKEN (fine-grained, wcb Contents: read)." >&2
+            exit 1
+          fi
+
+      - name: Checkout wmzz workflow
+        uses: actions/checkout@v4
+        with:
+          path: wmzz
+          persist-credentials: false
+
+      - name: Checkout private wcb source
+        uses: actions/checkout@v4
+        with:
+          repository: 4501870-netizen/wcb
+          ref: ${{ inputs.wcb_ref }}
+          token: ${{ secrets.WCB_READ_TOKEN }}
+          path: wcb
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld perl dpkg-dev xz-utils file
+
+      - name: Set up Theos and iPhoneOS SDK
+        run: |
+          git clone --depth 1 --recurse-submodules https://github.com/theos/theos.git "$RUNNER_TEMP/theos"
+          mkdir -p "$RUNNER_TEMP/theos/sdks"
+          curl -fL --retry 3 \
+            https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz \
+            -o "$RUNNER_TEMP/iPhoneOS16.5.sdk.tar.xz"
+          tar -xJf "$RUNNER_TEMP/iPhoneOS16.5.sdk.tar.xz" -C "$RUNNER_TEMP/theos/sdks"
+
+      - name: Build rootless arm64 tweak package
+        env:
+          THEOS: ${{ runner.temp }}/theos
+          SDK: ${{ runner.temp }}/theos/sdks/iPhoneOS16.5.sdk
+          OUT: ${{ runner.temp }}/wcpulse-output
+        run: |
+          sh wcb/WCPulseReplica/build-linux.sh
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp "$OUT/com.huami.WCPulseReplica_0.1.0-1_iphoneos-arm64e.deb" "$GITHUB_WORKSPACE/out/"
+          cp "$OUT/stage/var/jb/Library/MobileSubstrate/DynamicLibraries/WCPulseReplica.dylib" "$GITHUB_WORKSPACE/out/"
+          cp "$OUT/stage/var/jb/Library/MobileSubstrate/DynamicLibraries/WCPulseReplica.plist" "$GITHUB_WORKSPACE/out/"
+          file "$GITHUB_WORKSPACE/out/WCPulseReplica.dylib"
+          dpkg-deb -f "$GITHUB_WORKSPACE/out/com.huami.WCPulseReplica_0.1.0-1_iphoneos-arm64e.deb" Package Version Architecture
+
+      - name: Upload build outputs to wmzz run artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: WCPulseReplica-${{ github.run_number }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish release outputs to private wcb
+        if: ${{ inputs.publish_to_wcb }}
+        env:
+          WCB_RELEASE_TOKEN: ${{ secrets.WCB_RELEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.WCB_RELEASE_TOKEN }}
+          GH_REPO: 4501870-netizen/wcb
+        run: |
+          if [ -z "$WCB_RELEASE_TOKEN" ]; then
+            echo "publish_to_wcb requested but WCB_RELEASE_TOKEN is missing (fine-grained, wcb Contents: write)." >&2
+            exit 1
+          fi
+          sudo apt-get install -y gh
+          tag="wcpulse-replica-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" out/* \
+            --repo "$GH_REPO" \
+            --title "WCPulse Replica build ${GITHUB_RUN_NUMBER}" \
+            --notes "Built by wmzz workflow from wcb ref: ${{ inputs.wcb_ref }}."
