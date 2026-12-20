@@ -1,0 +1,81 @@
+name: Build Local Emoticon Groups
+
+on:
+  workflow_dispatch:
+    inputs:
+      wcb_ref:
+        description: Source branch or tag in private wcb
+        required: true
+        default: main
+      publish_to_wcb:
+        description: Publish build outputs to a GitHub Release in wcb
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check source-read credential
+        env:
+          WCB_READ_TOKEN: ${{ secrets.WCB_READ_TOKEN }}
+        run: |
+          test -n "$WCB_READ_TOKEN" || { echo "Missing WCB_READ_TOKEN" >&2; exit 1; }
+      - name: Checkout compiler
+        uses: actions/checkout@v4
+        with:
+          path: wmzz
+          persist-credentials: false
+      - name: Checkout private source
+        uses: actions/checkout@v4
+        with:
+          repository: 4501870-netizen/wcb
+          ref: ${{ inputs.wcb_ref }}
+          token: ${{ secrets.WCB_READ_TOKEN }}
+          path: wcb
+          persist-credentials: false
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld perl dpkg-dev xz-utils file
+      - name: Set up Theos and iPhoneOS SDK
+        run: |
+          git clone --depth 1 --recurse-submodules https://github.com/theos/theos.git "$RUNNER_TEMP/theos"
+          mkdir -p "$RUNNER_TEMP/theos/sdks"
+          curl -fL --retry 3 https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz -o "$RUNNER_TEMP/iPhoneOS16.5.sdk.tar.xz"
+          tar -xJf "$RUNNER_TEMP/iPhoneOS16.5.sdk.tar.xz" -C "$RUNNER_TEMP/theos/sdks"
+      - name: Build rootless arm64 package
+        env:
+          THEOS: ${{ runner.temp }}/theos
+          SDK: ${{ runner.temp }}/theos/sdks/iPhoneOS16.5.sdk
+          OUT: ${{ runner.temp }}/wclocalemoticongroups-output
+        run: |
+          sh wcb/WCLocalEmoticonGroups/build-linux.sh
+          mkdir -p out
+          cp "$OUT/com.minis.wclocalemoticongroups_0.1.0-1_iphoneos-arm64.deb" out/
+          cp "$OUT/stage/var/jb/Library/MobileSubstrate/DynamicLibraries/WCLocalEmoticonGroups.dylib" out/
+          cp "$OUT/stage/var/jb/Library/MobileSubstrate/DynamicLibraries/WCLocalEmoticonGroups.plist" out/
+          file out/*
+          dpkg-deb -f out/com.minis.wclocalemoticongroups_0.1.0-1_iphoneos-arm64.deb Package Version Architecture
+      - name: Upload build outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: WCLocalEmoticonGroups-${{ github.run_number }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish release outputs to private wcb
+        if: ${{ inputs.publish_to_wcb }}
+        env:
+          WCB_RELEASE_TOKEN: ${{ secrets.WCB_RELEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.WCB_RELEASE_TOKEN }}
+          GH_REPO: 4501870-netizen/wcb
+        run: |
+          test -n "$WCB_RELEASE_TOKEN" || { echo "Missing WCB_RELEASE_TOKEN" >&2; exit 1; }
+          sudo apt-get install -y gh
+          tag="wclocalemoticongroups-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" out/* --repo "$GH_REPO" --title "WCLocalEmoticonGroups build ${GITHUB_RUN_NUMBER}" --notes "Built by wmzz from wcb ref: ${{ inputs.wcb_ref }}."
