@@ -1,0 +1,81 @@
+name: Build Xuegao Replica
+
+on:
+  workflow_dispatch:
+    inputs:
+      wcb_ref:
+        description: Source branch or tag in private wcb
+        required: true
+        default: main
+      publish_to_wcb:
+        description: Publish package and dylib to a private GitHub Release
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check source-read credential
+        env:
+          WCB_READ_TOKEN: ${{ secrets.WCB_READ_TOKEN }}
+        run: |
+          test -n "$WCB_READ_TOKEN" || { echo "Missing WCB_READ_TOKEN" >&2; exit 1; }
+      - name: Checkout compiler
+        uses: actions/checkout@v4
+        with:
+          path: wmzz
+          persist-credentials: false
+      - name: Checkout private source
+        uses: actions/checkout@v4
+        with:
+          repository: 4501870-netizen/wcb
+          ref: ${{ inputs.wcb_ref }}
+          token: ${{ secrets.WCB_READ_TOKEN }}
+          path: wcb
+          persist-credentials: false
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld perl dpkg-dev xz-utils file
+      - name: Set up Theos and iPhoneOS SDK
+        run: |
+          git clone --depth 1 --recurse-submodules https://github.com/theos/theos.git "$RUNNER_TEMP/theos"
+          mkdir -p "$RUNNER_TEMP/theos/sdks"
+          curl -fL --retry 3 https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz -o "$RUNNER_TEMP/iPhoneOS16.5.sdk.tar.xz"
+          tar -xJf "$RUNNER_TEMP/iPhoneOS16.5.sdk.tar.xz" -C "$RUNNER_TEMP/theos/sdks"
+      - name: Build rootless arm64 package
+        env:
+          THEOS: ${{ runner.temp }}/theos
+          SDK: ${{ runner.temp }}/theos/sdks/iPhoneOS16.5.sdk
+          OUT: ${{ runner.temp }}/xuegao-output
+        run: |
+          sh wcb/Xuegao/build-linux.sh
+          mkdir -p out
+          cp "$OUT/com.4501870.xuegao_1.0.0-1_iphoneos-arm64.deb" out/
+          cp "$OUT/stage/var/jb/Library/MobileSubstrate/DynamicLibraries/Xuegao.dylib" out/
+          cp "$OUT/stage/var/jb/Library/MobileSubstrate/DynamicLibraries/Xuegao.plist" out/
+          file out/*
+          dpkg-deb -f out/com.4501870.xuegao_1.0.0-1_iphoneos-arm64.deb Package Version Architecture
+      - name: Upload build outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: Xuegao-${{ github.run_number }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish outputs to private wcb release
+        if: ${{ inputs.publish_to_wcb }}
+        env:
+          WCB_RELEASE_TOKEN: ${{ secrets.WCB_RELEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.WCB_RELEASE_TOKEN }}
+          GH_REPO: 4501870-netizen/wcb
+        run: |
+          test -n "$WCB_RELEASE_TOKEN" || { echo "Missing WCB_RELEASE_TOKEN" >&2; exit 1; }
+          sudo apt-get install -y gh
+          tag="xuegao-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" out/* --repo "$GH_REPO" --title "小雪糕 build ${GITHUB_RUN_NUMBER}" --notes "Built by wmzz from wcb ref: ${{ inputs.wcb_ref }}."
