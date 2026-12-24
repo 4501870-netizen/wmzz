@@ -1,0 +1,85 @@
+name: Build Chat Message Text Color
+
+on:
+  workflow_dispatch:
+    inputs:
+      wcb_ref:
+        description: Source commit SHA (recommended), branch or tag in private wcb
+        required: true
+        type: string
+        default: feature/chat-message-text-color
+
+permissions:
+  contents: read
+
+env:
+  WCB_REF: ${{ inputs.wcb_ref }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check source-read credential
+        env:
+          WCB_READ_TOKEN: ${{ secrets.WCB_READ_TOKEN }}
+        run: test -n "$WCB_READ_TOKEN" || { echo "Missing WCB_READ_TOKEN" >&2; exit 1; }
+      - name: Checkout compiler
+        uses: actions/checkout@v4
+        with:
+          path: wmzz
+          persist-credentials: false
+      - name: Checkout private source
+        uses: actions/checkout@v4
+        with:
+          repository: 4501870-netizen/wcb
+          ref: ${{ env.WCB_REF }}
+          token: ${{ secrets.WCB_READ_TOKEN }}
+          path: wcb
+          persist-credentials: false
+      - name: Install build dependencies and check Darwin linker
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld perl dpkg-dev xz-utils file python3
+          clang --version
+          ld.lld -flavor darwin -arch arm64 --version
+      - name: Set up Theos and iPhoneOS SDK
+        run: |
+          git clone --depth 1 --recurse-submodules https://github.com/theos/theos.git "$RUNNER_TEMP/theos"
+          mkdir -p "$RUNNER_TEMP/theos/sdks"
+          curl -fL --retry 3 https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz -o "$RUNNER_TEMP/iPhoneOS16.5.sdk.tar.xz"
+          tar -xJf "$RUNNER_TEMP/iPhoneOS16.5.sdk.tar.xz" -C "$RUNNER_TEMP/theos/sdks"
+      - name: Build and verify rootless arm64 package
+        env:
+          THEOS: ${{ runner.temp }}/theos
+          SDK: ${{ runner.temp }}/theos/sdks/iPhoneOS16.5.sdk
+          OUT: ${{ runner.temp }}/chat-message-text-color-output
+        run: |
+          sh -n wcb/ChatMessageTextColor/build-linux.sh
+          sh wcb/ChatMessageTextColor/build-linux.sh
+          mkdir -p out
+          cp "$OUT"/*.deb out/
+          cp "$OUT/stage/var/jb/Library/MobileSubstrate/DynamicLibraries/ChatMessageTextColor.dylib" out/
+          cp "$OUT/stage/var/jb/Library/MobileSubstrate/DynamicLibraries/ChatMessageTextColor.plist" out/
+          {
+            printf 'Requested source ref: %s\n' "$WCB_REF"
+            printf 'Source commit: %s\n' "$(git -C wcb rev-parse HEAD)"
+            printf 'Workflow commit: %s\n' "$GITHUB_SHA"
+            printf 'Theos commit: %s\n' "$(git -C "$THEOS" rev-parse HEAD)"
+            printf 'SDK: iPhoneOS16.5; target: arm64-apple-ios14.0; package: rootless\n'
+            clang --version
+            ld.lld -flavor darwin -arch arm64 --version
+          } > out/build-info.txt
+          (cd out && sha256sum ./*.deb ./*.dylib ./*.plist build-info.txt > SHA256SUMS)
+      - name: Upload verified build outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChatMessageTextColor-arm64-rootless-${{ github.run_number }}
+          path: |
+            out/*.deb
+            out/*.dylib
+            out/*.plist
+            out/build-info.txt
+            out/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
