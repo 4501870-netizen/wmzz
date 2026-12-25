@@ -54,7 +54,6 @@ static UILabel *CTGFindTitle(UIViewController *vc) {
 
 static void CTGApply(UIViewController *vc) {
     if (!CTGIsChatController(vc) || !vc.view.window) return;
-    UIWindow *window = vc.view.window;
     UILabel *label = CTGFindTitle(vc);
     if (!label) return;
 
