@@ -60,7 +60,6 @@ static void CTGApply(UIViewController *vc) {
 
     UIView *host = label.superview ?: vc.view;
     CGRect old = [label convertRect:label.bounds toView:host];
-    CGRect windowFrame = [label convertRect:label.bounds toView:window];
     CGFloat hostWidth = CGRectGetWidth(host.bounds);
     CGFloat side = 66.0;
     CGFloat maxWidth = MAX(80.0, hostWidth - side * 2.0);
