@@ -90,7 +90,6 @@ static void CTGApply(UIViewController *vc) {
 
     // The WeChat label is intentionally never moved, resized, recolored or
     // reconfigured. The glass is a separate passive sibling behind the header.
-    UIWindow *window = vc.view.window;
     UINavigationBar *bar = vc.navigationController.navigationBar;
     UIView *host = (bar && [label isDescendantOfView:bar]) ? bar : vc.view;
     CGRect title = [label convertRect:label.bounds toView:host];
