@@ -60,8 +60,8 @@ static void CTGCollectRowViews(UIView *root, NSMutableArray<UIView *> *out) {
     }
 }
 
-static UIVisualEffectView *CTGGetGlass(UILabel *label) {
-    UIVisualEffectView *glass = objc_getAssociatedObject(label, CTGGlassKey);
+static UIVisualEffectView *CTGGetGlass(UIViewController *vc) {
+    UIVisualEffectView *glass = objc_getAssociatedObject(vc, CTGGlassKey);
     if (glass) return glass;
     id effect = nil;
     Class glassClass = NSClassFromString(@"UIGlassEffect");
@@ -75,8 +75,12 @@ static UIVisualEffectView *CTGGetGlass(UILabel *label) {
     glass.clipsToBounds = YES;
     glass.layer.borderWidth = 0.7;
     glass.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:.5].CGColor;
-    objc_setAssociatedObject(label, CTGGlassKey, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(vc, CTGGlassKey, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return glass;
+}
+
+static BOOL CTGIsTitleAccessory(UIView *v) {
+    return [v isKindOfClass:UILabel.class] || [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UIButton.class];
 }
 
 static void CTGApply(UIViewController *vc) {
@@ -84,62 +88,53 @@ static void CTGApply(UIViewController *vc) {
     UILabel *label = CTGFindTitle(vc);
     if (!label) return;
 
-    // Keep layout in window coordinates, then convert back to each view's
-    // actual superview. WeChat often nests its title label in a narrow wrapper.
+    // The WeChat label is intentionally never moved, resized, recolored or
+    // reconfigured. The glass is a separate passive sibling behind the header.
     UIWindow *window = vc.view.window;
-    UIView *host = vc.navigationController.navigationBar;
-    if (!host || ![label isDescendantOfView:host]) {
-        host = label.superview ?: vc.view;
-        while (host.superview && CGRectGetWidth(host.bounds) < CGRectGetWidth(vc.view.bounds) * .78 && host != vc.view) host = host.superview;
-    }
-    CGRect old = [label convertRect:label.bounds toView:label.superview];
+    UINavigationBar *bar = vc.navigationController.navigationBar;
+    UIView *host = (bar && [label isDescendantOfView:bar]) ? bar : vc.view;
+    CGRect title = [label convertRect:label.bounds toView:host];
     CGFloat hostWidth = CGRectGetWidth(host.bounds);
-    CGRect oldWindow = [label convertRect:label.bounds toView:window];
-    CGRect oldHost = [label convertRect:label.bounds toView:host];
-    CGFloat navMidY = CGRectGetMidY(oldHost);
+    CGFloat centerY = CGRectGetMidY(title);
+    CGFloat minX = CGRectGetMinX(title), maxX = CGRectGetMaxX(title);
 
-    // Collect the contiguous centered title row: title text, group count and
-    // the small mute/speaker icon or other compact trailing header accessory.
-    CGFloat textWidth = MAX(CGRectGetWidth(old), [label.text sizeWithAttributes:@{NSFontAttributeName:label.font ?: [UIFont systemFontOfSize:17]}].width);
-    CGFloat rowMinX = CGRectGetMidX(oldWindow) - textWidth / 2.0;
-    CGFloat rowMaxX = rowMinX + textWidth;
-    CGFloat midY = CGRectGetMidY(oldWindow);
-    NSMutableArray<UIView *> *rowViews = [NSMutableArray array];
-    NSMutableArray<UIView *> *accessories = [NSMutableArray array];
-    CTGCollectRowViews(host, rowViews);
-    for (UIView *v in rowViews) {
-        if (v == label || v.hidden || v.alpha < .1) continue;
-        CGRect f = [v convertRect:v.bounds toView:vc.view.window];
-        if (CGRectIsEmpty(f) || fabs(CGRectGetMidY(f) - midY) > 18.0 || CGRectGetWidth(f) > 42.0) continue;
-        CGFloat gap = MAX(rowMinX - CGRectGetMaxX(f), CGRectGetMinX(f) - rowMaxX);
-        if (gap <= 12.0) {
-            [accessories addObject:v];
-            rowMinX = MIN(rowMinX, CGRectGetMinX(f));
-            rowMaxX = MAX(rowMaxX, CGRectGetMaxX(f));
+    NSMutableArray<UIView *> *views = [NSMutableArray array];
+    CTGCollectRowViews(host, views);
+    for (UIView *v in views) {
+        if (v == label || !CTGIsTitleAccessory(v) || v.hidden || v.alpha < .1) continue;
+        CGRect f = [v convertRect:v.bounds toView:host];
+        if (CGRectIsEmpty(f) || CGRectGetWidth(f) > 44.0 || fabs(CGRectGetMidY(f) - centerY) > 14.0) continue;
+        CGFloat gap = MAX(minX - CGRectGetMaxX(f), CGRectGetMinX(f) - maxX);
+        if (gap <= 20.0) {
+            minX = MIN(minX, CGRectGetMinX(f));
+            maxX = MAX(maxX, CGRectGetMaxX(f));
         }
     }
-    CGFloat maxW = MAX(100.0, hostWidth - 132.0);
-    CGFloat contentW = MAX(rowMaxX - rowMinX, textWidth);
-    CGFloat capsuleW = MIN(contentW + 28.0, maxW);
-    capsuleW = MAX(capsuleW, 96.0);
-    CGFloat titleW = MAX(60.0, MIN(CGRectGetWidth(old), capsuleW - 28.0));
-    UIView *labelHost = label.superview ?: host;
-    CGRect titleFrameHost = CGRectMake((CGRectGetWidth(labelHost.bounds) - titleW) / 2.0, CGRectGetMidY([label convertRect:label.bounds toView:labelHost]) - 14.0, titleW, 28.0);
-    CGRect titleFrameWindow = [labelHost convertRect:titleFrameHost toView:window];
-    CGRect titleFrame = [window convertRect:titleFrameWindow toView:labelHost];
-    label.frame = titleFrame;
-    label.numberOfLines = 1;
-    label.lineBreakMode = NSLineBreakByTruncatingTail;
-    label.textAlignment = NSTextAlignmentCenter;
-    label.adjustsFontSizeToFitWidth = NO;
-    label.clipsToBounds = YES;
 
-    UIVisualEffectView *glass = CTGGetGlass(label);
-    CGRect capsule = CGRectMake((hostWidth - capsuleW) / 2.0, navMidY - CTGCapsuleHeight / 2.0, capsuleW, CTGCapsuleHeight);
-    glass.layer.cornerRadius = CTGCapsuleHeight / 2.0;
+    CGFloat contentW = MAX(0.0, maxX - minX);
+    CGFloat capsuleW = MIN(contentW + 28.0, hostWidth - 132.0);
+    capsuleW = MAX(96.0, capsuleW);
+    CGFloat capsuleY = centerY - CTGCapsuleHeight / 2.0;
+    CGRect capsule = CGRectMake((hostWidth - capsuleW) / 2.0, capsuleY, capsuleW, CTGCapsuleHeight);
+
+    UIVisualEffectView *glass = CTGGetGlass(vc);
+    if (glass.superview != host) {
+        [glass removeFromSuperview];
+        [host insertSubview:glass belowSubview:label];
+    }
     glass.frame = capsule;
-    [host insertSubview:glass belowSubview:label];
+    glass.layer.cornerRadius = CTGCapsuleHeight / 2.0;
+    glass.layer.borderWidth = 1.0;
+    glass.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.32].CGColor;
+    glass.layer.shadowColor = UIColor.whiteColor.CGColor;
+    glass.layer.shadowOpacity = 0.18;
+    glass.layer.shadowRadius = 3.0;
+    glass.layer.shadowOffset = CGSizeMake(0, 0);
+    glass.layer.masksToBounds = NO;
+    glass.contentView.layer.cornerRadius = CTGCapsuleHeight / 2.0;
+    glass.contentView.clipsToBounds = YES;
 }
+
 
 %hook UIViewController
 - (void)viewDidLayoutSubviews {
