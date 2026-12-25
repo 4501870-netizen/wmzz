@@ -5,6 +5,7 @@ PACKAGE_VERSION = 0.1.0
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = ChatTitleGlass
+PACKAGE_NAME = com.huami.chattitleglass
 ChatTitleGlass_FILES = ChatTitleGlass.xm
 ChatTitleGlass_FRAMEWORKS = UIKit
 ChatTitleGlass_CFLAGS = -fobjc-arc
