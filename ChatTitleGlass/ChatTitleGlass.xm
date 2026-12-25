@@ -84,17 +84,19 @@ static void CTGApply(UIViewController *vc) {
     UILabel *label = CTGFindTitle(vc);
     if (!label) return;
 
-    // Use the full navigation bar as the layout coordinate space. A label's
-    // immediate superview is often only as wide as the title text itself.
+    // Keep layout in window coordinates, then convert back to each view's
+    // actual superview. WeChat often nests its title label in a narrow wrapper.
+    UIWindow *window = vc.view.window;
     UIView *host = vc.navigationController.navigationBar;
     if (!host || ![label isDescendantOfView:host]) {
         host = label.superview ?: vc.view;
         while (host.superview && CGRectGetWidth(host.bounds) < CGRectGetWidth(vc.view.bounds) * .78 && host != vc.view) host = host.superview;
     }
-    CGRect old = [label convertRect:label.bounds toView:host];
+    CGRect old = [label convertRect:label.bounds toView:label.superview];
     CGFloat hostWidth = CGRectGetWidth(host.bounds);
-    CGFloat navMidY = CGRectGetMidY(old);
-    CGRect oldWindow = [label convertRect:label.bounds toView:vc.view.window];
+    CGRect oldWindow = [label convertRect:label.bounds toView:window];
+    CGRect oldHost = [label convertRect:label.bounds toView:host];
+    CGFloat navMidY = CGRectGetMidY(oldHost);
 
     // Collect the contiguous centered title row: title text, group count and
     // the small mute/speaker icon or other compact trailing header accessory.
@@ -121,11 +123,10 @@ static void CTGApply(UIViewController *vc) {
     CGFloat capsuleW = MIN(contentW + 28.0, maxW);
     capsuleW = MAX(capsuleW, 96.0);
     CGFloat titleW = MAX(60.0, MIN(CGRectGetWidth(old), capsuleW - 28.0));
-    CGRect titleFrame = old;
-    titleFrame.origin.x = (hostWidth - titleW) / 2.0;
-    titleFrame.origin.y = navMidY - 14.0;
-    titleFrame.size.width = titleW;
-    titleFrame.size.height = 28.0;
+    UIView *labelHost = label.superview ?: host;
+    CGRect titleFrameHost = CGRectMake((CGRectGetWidth(labelHost.bounds) - titleW) / 2.0, CGRectGetMidY([label convertRect:label.bounds toView:labelHost]) - 14.0, titleW, 28.0);
+    CGRect titleFrameWindow = [labelHost convertRect:titleFrameHost toView:window];
+    CGRect titleFrame = [window convertRect:titleFrameWindow toView:labelHost];
     label.frame = titleFrame;
     label.numberOfLines = 1;
     label.lineBreakMode = NSLineBreakByTruncatingTail;
