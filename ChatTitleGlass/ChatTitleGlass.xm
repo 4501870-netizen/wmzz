@@ -9,47 +9,67 @@ static BOOL CTGIsChatController(UIViewController *vc) {
     return [name containsString:@"chat"] || [name containsString:@"msgcontent"] || [name containsString:@"message"] || [name containsString:@"session"];
 }
 
-static UILabel *CTGFindTitle(UIView *root) {
-    UILabel *best = nil;
-    CGFloat rootWidth = CGRectGetWidth(root.bounds);
+// Only accept labels in the real top navigation zone. This deliberately excludes
+// the pinned-message banner, which is lower in the conversation content view.
+static BOOL CTGTopCandidate(UILabel *label, UIWindow *window) {
+    if (!label.text.length || label.hidden || label.alpha < .1 || !window) return NO;
+    CGRect f = [label convertRect:label.bounds toView:window];
+    CGFloat w = CGRectGetWidth(window.bounds);
+    CGFloat top = window.safeAreaInsets.top;
+    CGFloat centerDistance = fabs(CGRectGetMidX(f) - w / 2.0);
+    return f.origin.y >= MAX(20.0, top - 8.0) && CGRectGetMidY(f) <= top + 76.0 && centerDistance <= w * .34;
+}
+
+static UILabel *CTGFindTopLabel(UIView *root, UIWindow *window, UILabel *best) {
     for (UIView *v in root.subviews) {
-        if ([v isKindOfClass:UILabel.class]) {
+        if ([v isKindOfClass:UILabel.class] && CTGTopCandidate((UILabel *)v, window)) {
             UILabel *label = (UILabel *)v;
-            NSString *text = label.text ?: @"";
-            CGRect f = [label convertRect:label.bounds toView:root];
-            CGFloat centerDistance = fabs(CGRectGetMidX(f) - rootWidth / 2.0);
-            BOOL top = f.origin.y >= -10.0 && CGRectGetMidY(f) < 180.0;
-            BOOL plausible = text.length > 0 && label.alpha > .1 && !label.hidden && top && centerDistance < rootWidth * .30;
-            if (plausible && (!best || f.origin.y < [best convertRect:best.bounds toView:root].origin.y || CGRectGetWidth(f) > CGRectGetWidth([best convertRect:best.bounds toView:root]))) best = label;
+            CGRect a = [label convertRect:label.bounds toView:window];
+            CGRect b = best ? [best convertRect:best.bounds toView:window] : CGRectNull;
+            if (!best || CGRectGetMidY(a) < CGRectGetMidY(b) || (fabs(CGRectGetMidY(a) - CGRectGetMidY(b)) < 2.0 && CGRectGetWidth(a) > CGRectGetWidth(b))) best = label;
         }
-        UILabel *child = CTGFindTitle(v);
-        if (child) {
-            CGRect f = [child convertRect:child.bounds toView:root];
-            CGFloat centerDistance = fabs(CGRectGetMidX(f) - rootWidth / 2.0);
-            if (f.origin.y >= -10.0 && CGRectGetMidY(f) < 180.0 && centerDistance < rootWidth * .30 && (!best || f.origin.y < [best convertRect:best.bounds toView:root].origin.y)) best = child;
-        }
+        best = CTGFindTopLabel(v, window, best);
     }
     return best;
 }
 
-%hook UIViewController
-- (void)viewDidLayoutSubviews {
-    %orig;
-    if (!CTGIsChatController(self) || !self.view.window) return;
-    UIView *root = self.view;
-    UILabel *label = CTGFindTitle(root);
+static UILabel *CTGFindTitle(UIViewController *vc) {
+    UIWindow *window = vc.view.window;
+    if (!window) return nil;
+
+    // Prefer the system navigation title and titleView when present.
+    UINavigationBar *bar = vc.navigationController.navigationBar;
+    UILabel *label = nil;
+    if (bar) label = CTGFindTopLabel(bar, window, nil);
+    if (!label && [vc.navigationItem.titleView isKindOfClass:UILabel.class]) {
+        UILabel *candidate = (UILabel *)vc.navigationItem.titleView;
+        if (CTGTopCandidate(candidate, window)) label = candidate;
+    }
+    // Fallback for WeChat's custom header: choose only the highest centered label
+    // in the top safe-area band, never a label from the message list.
+    if (!label) label = CTGFindTopLabel(vc.view, window, nil);
+    if (!label && bar) label = CTGFindTopLabel(vc.navigationController.view, window, nil);
+    return label;
+}
+
+static void CTGApply(UIViewController *vc) {
+    if (!CTGIsChatController(vc) || !vc.view.window) return;
+    UIWindow *window = vc.view.window;
+    UILabel *label = CTGFindTitle(vc);
     if (!label) return;
 
-    CGRect old = [label convertRect:label.bounds toView:root];
+    UIView *host = label.superview ?: vc.view;
+    CGRect old = [label convertRect:label.bounds toView:host];
+    CGRect windowFrame = [label convertRect:label.bounds toView:window];
+    CGFloat hostWidth = CGRectGetWidth(host.bounds);
     CGFloat side = 66.0;
-    CGFloat maxWidth = MAX(80.0, CGRectGetWidth(root.bounds) - side * 2.0);
+    CGFloat maxWidth = MAX(80.0, hostWidth - side * 2.0);
     CGFloat width = MIN(MAX(CGRectGetWidth(old), 80.0), maxWidth);
     CGRect titleFrame = old;
     titleFrame.size.width = width;
-    titleFrame.origin.x = (CGRectGetWidth(root.bounds) - width) / 2.0;
-    titleFrame.size.height = MAX(old.size.height, 22.0);
-    titleFrame.origin.y = old.origin.y;
-    label.frame = [root convertRect:titleFrame toView:label.superview];
+    titleFrame.origin.x = (hostWidth - width) / 2.0;
+    titleFrame.size.height = MAX(CGRectGetHeight(old), 22.0);
+    label.frame = titleFrame;
     label.numberOfLines = 1;
     label.lineBreakMode = NSLineBreakByTruncatingTail;
     label.textAlignment = NSTextAlignmentCenter;
@@ -72,14 +92,22 @@ static UILabel *CTGFindTitle(UIView *root) {
         glass.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:.5].CGColor;
         objc_setAssociatedObject(label, CTGGlassKey, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    UIView *host = label.superview ?: root;
-    CGRect tf = [root convertRect:titleFrame toView:host];
     CGFloat px = 16.0, py = 5.0;
-    CGRect glassFrame = CGRectInset(tf, -px, -py);
-    glassFrame.size.width = MIN(glassFrame.size.width, CGRectGetWidth(host.bounds) - 44.0);
-    glassFrame.origin.x = (CGRectGetWidth(host.bounds) - glassFrame.size.width) / 2.0;
+    CGRect glassFrame = CGRectInset(titleFrame, -px, -py);
+    glassFrame.size.width = MIN(glassFrame.size.width, hostWidth - 44.0);
+    glassFrame.origin.x = (hostWidth - glassFrame.size.width) / 2.0;
     glass.layer.cornerRadius = glassFrame.size.height / 2.0;
     glass.frame = glassFrame;
     [host insertSubview:glass belowSubview:label];
+}
+
+%hook UIViewController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    CTGApply(self);
+}
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    CTGApply(self);
 }
 %end
