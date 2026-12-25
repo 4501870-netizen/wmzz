@@ -3,6 +3,7 @@
 #import <math.h>
 
 static const void *CTGGlassKey = &CTGGlassKey;
+static const CGFloat CTGCapsuleHeight = 42.0;
 
 static BOOL CTGIsChatController(UIViewController *vc) {
     NSString *name = NSStringFromClass(vc.class).lowercaseString;
@@ -52,21 +53,79 @@ static UILabel *CTGFindTitle(UIViewController *vc) {
     return label;
 }
 
+static void CTGCollectRowViews(UIView *root, NSMutableArray<UIView *> *out) {
+    for (UIView *v in root.subviews) {
+        if (![v isKindOfClass:UIVisualEffectView.class]) [out addObject:v];
+        CTGCollectRowViews(v, out);
+    }
+}
+
+static UIVisualEffectView *CTGGetGlass(UILabel *label) {
+    UIVisualEffectView *glass = objc_getAssociatedObject(label, CTGGlassKey);
+    if (glass) return glass;
+    id effect = nil;
+    Class glassClass = NSClassFromString(@"UIGlassEffect");
+    if (glassClass) {
+        effect = [[glassClass alloc] init];
+        @try { [effect setValue:@0 forKey:@"style"]; } @catch (__unused NSException *e) {}
+    }
+    if (![effect isKindOfClass:UIVisualEffect.class]) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
+    glass = [[UIVisualEffectView alloc] initWithEffect:effect];
+    glass.userInteractionEnabled = NO;
+    glass.clipsToBounds = YES;
+    glass.layer.borderWidth = 0.7;
+    glass.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:.5].CGColor;
+    objc_setAssociatedObject(label, CTGGlassKey, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return glass;
+}
+
 static void CTGApply(UIViewController *vc) {
     if (!CTGIsChatController(vc) || !vc.view.window) return;
     UILabel *label = CTGFindTitle(vc);
     if (!label) return;
 
-    UIView *host = label.superview ?: vc.view;
+    // Use the full navigation bar as the layout coordinate space. A label's
+    // immediate superview is often only as wide as the title text itself.
+    UIView *host = vc.navigationController.navigationBar;
+    if (!host || ![label isDescendantOfView:host]) {
+        host = label.superview ?: vc.view;
+        while (host.superview && CGRectGetWidth(host.bounds) < CGRectGetWidth(vc.view.bounds) * .78 && host != vc.view) host = host.superview;
+    }
     CGRect old = [label convertRect:label.bounds toView:host];
     CGFloat hostWidth = CGRectGetWidth(host.bounds);
-    CGFloat side = 66.0;
-    CGFloat maxWidth = MAX(80.0, hostWidth - side * 2.0);
-    CGFloat width = MIN(MAX(CGRectGetWidth(old), 80.0), maxWidth);
+    CGFloat navMidY = CGRectGetMidY(old);
+    CGRect oldWindow = [label convertRect:label.bounds toView:vc.view.window];
+
+    // Collect the contiguous centered title row: title text, group count and
+    // the small mute/speaker icon or other compact trailing header accessory.
+    CGFloat textWidth = MAX(CGRectGetWidth(old), [label.text sizeWithAttributes:@{NSFontAttributeName:label.font ?: [UIFont systemFontOfSize:17]}].width);
+    CGFloat rowMinX = CGRectGetMidX(oldWindow) - textWidth / 2.0;
+    CGFloat rowMaxX = rowMinX + textWidth;
+    CGFloat midY = CGRectGetMidY(oldWindow);
+    NSMutableArray<UIView *> *rowViews = [NSMutableArray array];
+    NSMutableArray<UIView *> *accessories = [NSMutableArray array];
+    CTGCollectRowViews(host, rowViews);
+    for (UIView *v in rowViews) {
+        if (v == label || v.hidden || v.alpha < .1) continue;
+        CGRect f = [v convertRect:v.bounds toView:vc.view.window];
+        if (CGRectIsEmpty(f) || fabs(CGRectGetMidY(f) - midY) > 18.0 || CGRectGetWidth(f) > 42.0) continue;
+        CGFloat gap = MAX(rowMinX - CGRectGetMaxX(f), CGRectGetMinX(f) - rowMaxX);
+        if (gap <= 12.0) {
+            [accessories addObject:v];
+            rowMinX = MIN(rowMinX, CGRectGetMinX(f));
+            rowMaxX = MAX(rowMaxX, CGRectGetMaxX(f));
+        }
+    }
+    CGFloat maxW = MAX(100.0, hostWidth - 132.0);
+    CGFloat contentW = MAX(rowMaxX - rowMinX, textWidth);
+    CGFloat capsuleW = MIN(contentW + 28.0, maxW);
+    capsuleW = MAX(capsuleW, 96.0);
+    CGFloat titleW = MAX(60.0, MIN(CGRectGetWidth(old), capsuleW - 28.0));
     CGRect titleFrame = old;
-    titleFrame.size.width = width;
-    titleFrame.origin.x = (hostWidth - width) / 2.0;
-    titleFrame.size.height = MAX(CGRectGetHeight(old), 22.0);
+    titleFrame.origin.x = (hostWidth - titleW) / 2.0;
+    titleFrame.origin.y = navMidY - 14.0;
+    titleFrame.size.width = titleW;
+    titleFrame.size.height = 28.0;
     label.frame = titleFrame;
     label.numberOfLines = 1;
     label.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -74,28 +133,10 @@ static void CTGApply(UIViewController *vc) {
     label.adjustsFontSizeToFitWidth = NO;
     label.clipsToBounds = YES;
 
-    UIVisualEffectView *glass = objc_getAssociatedObject(label, CTGGlassKey);
-    if (!glass) {
-        id effect = nil;
-        Class glassClass = NSClassFromString(@"UIGlassEffect");
-        if (glassClass) {
-            effect = [[glassClass alloc] init];
-            @try { [effect setValue:@0 forKey:@"style"]; } @catch (__unused NSException *e) {}
-        }
-        if (![effect isKindOfClass:UIVisualEffect.class]) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
-        glass = [[UIVisualEffectView alloc] initWithEffect:effect];
-        glass.userInteractionEnabled = NO;
-        glass.clipsToBounds = YES;
-        glass.layer.borderWidth = 0.7;
-        glass.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:.5].CGColor;
-        objc_setAssociatedObject(label, CTGGlassKey, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    CGFloat px = 16.0, py = 5.0;
-    CGRect glassFrame = CGRectInset(titleFrame, -px, -py);
-    glassFrame.size.width = MIN(glassFrame.size.width, hostWidth - 44.0);
-    glassFrame.origin.x = (hostWidth - glassFrame.size.width) / 2.0;
-    glass.layer.cornerRadius = glassFrame.size.height / 2.0;
-    glass.frame = glassFrame;
+    UIVisualEffectView *glass = CTGGetGlass(label);
+    CGRect capsule = CGRectMake((hostWidth - capsuleW) / 2.0, navMidY - CTGCapsuleHeight / 2.0, capsuleW, CTGCapsuleHeight);
+    glass.layer.cornerRadius = CTGCapsuleHeight / 2.0;
+    glass.frame = capsule;
     [host insertSubview:glass belowSubview:label];
 }
 
