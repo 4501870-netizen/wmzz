@@ -36,9 +36,9 @@ jobs:
         run: |
           sh wmzz/ChatTitleGlass/build-linux.sh
           mkdir -p out
-          cp "$OUT/com.huami.ChatTitleGlass_0.1.0-1_iphoneos-arm64e.deb" out/
-          cp "$OUT/stage/var/jb/Library/MobileSubstrate/DynamicLibraries/ChatTitleGlass.dylib" out/
-          cp "$OUT/stage/var/jb/Library/MobileSubstrate/DynamicLibraries/ChatTitleGlass.plist" out/
+          cp "$OUT/ChatTitleGlass.deb" out/
+          cp "$(rg --files "$OUT/stage" | rg '/ChatTitleGlass\.dylib$' | head -1)" out/
+          cp "$(rg --files "$OUT/stage" | rg '/ChatTitleGlass\.plist$' | head -1)" out/
           file out/*
       - uses: actions/upload-artifact@v4
         with:

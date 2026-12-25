@@ -1,0 +1,7 @@
+Package: com.huami.ChatTitleGlass
+Name: ChatTitleGlass
+Version: 0.1.0-1
+Architecture: iphoneos-arm64e
+Description: Adaptive liquid glass chat title for WeChat
+Maintainer: 4501870-netizen
+Section: Tweaks
