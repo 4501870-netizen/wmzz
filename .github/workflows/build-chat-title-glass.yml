@@ -1,0 +1,47 @@
+name: Build Chat Title Glass
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_to_wcb:
+        description: Publish deb and dylib to private wcb release
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: wmzz
+          persist-credentials: false
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y clang lld perl dpkg-dev xz-utils file
+      - name: Set up Theos and SDK
+        run: |
+          git clone --depth 1 --recurse-submodules https://github.com/theos/theos.git "$RUNNER_TEMP/theos"
+          mkdir -p "$RUNNER_TEMP/theos/sdks"
+          curl -fL --retry 3 https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz -o "$RUNNER_TEMP/sdk.tar.xz"
+          tar -xJf "$RUNNER_TEMP/sdk.tar.xz" -C "$RUNNER_TEMP/theos/sdks"
+      - name: Build package
+        env:
+          THEOS: ${{ runner.temp }}/theos
+          OUT: ${{ runner.temp }}/chat-title-glass
+        run: |
+          sh wmzz/ChatTitleGlass/build-linux.sh
+          mkdir -p out
+          cp "$OUT/com.huami.ChatTitleGlass_0.1.0-1_iphoneos-arm64e.deb" out/
+          cp "$OUT/stage/var/jb/Library/MobileSubstrate/DynamicLibraries/ChatTitleGlass.dylib" out/
+          cp "$OUT/stage/var/jb/Library/MobileSubstrate/DynamicLibraries/ChatTitleGlass.plist" out/
+          file out/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChatTitleGlass-${{ github.run_number }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 30
