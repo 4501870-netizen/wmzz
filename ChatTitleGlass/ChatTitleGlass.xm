@@ -2,8 +2,10 @@
 #import <objc/runtime.h>
 #import <math.h>
 
-static const void *CTGGlassKey = &CTGGlassKey;
+static const void *CTGDiagTimeKey = &CTGDiagTimeKey;
+static const NSInteger CTGGlassTag = 0x435447;
 static const CGFloat CTGCapsuleHeight = 42.0;
+#define CTG_DIAGNOSTIC_MODE 1
 
 static BOOL CTGIsChatController(UIViewController *vc) {
     NSString *name = NSStringFromClass(vc.class).lowercaseString;
@@ -60,9 +62,9 @@ static void CTGCollectRowViews(UIView *root, NSMutableArray<UIView *> *out) {
     }
 }
 
-static UIVisualEffectView *CTGGetGlass(UIViewController *vc) {
-    UIVisualEffectView *glass = objc_getAssociatedObject(vc, CTGGlassKey);
-    if (glass) return glass;
+static UIVisualEffectView *CTGGetGlass(UIView *host) {
+    UIView *existing = [host viewWithTag:CTGGlassTag];
+    if ([existing isKindOfClass:UIVisualEffectView.class]) return (UIVisualEffectView *)existing;
     id effect = nil;
     Class glassClass = NSClassFromString(@"UIGlassEffect");
     if (glassClass) {
@@ -70,13 +72,26 @@ static UIVisualEffectView *CTGGetGlass(UIViewController *vc) {
         @try { [effect setValue:@0 forKey:@"style"]; } @catch (__unused NSException *e) {}
     }
     if (![effect isKindOfClass:UIVisualEffect.class]) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
-    glass = [[UIVisualEffectView alloc] initWithEffect:effect];
+    UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:effect];
+    glass.tag = CTGGlassTag;
     glass.userInteractionEnabled = NO;
     glass.clipsToBounds = YES;
     glass.layer.borderWidth = 0.7;
     glass.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:.5].CGColor;
-    objc_setAssociatedObject(vc, CTGGlassKey, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return glass;
+}
+
+static void CTGLogLayout(UIViewController *vc, UILabel *label, UIView *host, CGRect capsule) {
+#if CTG_DIAGNOSTIC_MODE
+    CFTimeInterval now = CACurrentMediaTime();
+    NSNumber *last = objc_getAssociatedObject(vc, CTGDiagTimeKey);
+    if (last && now - last.doubleValue < 0.8) return;
+    objc_setAssociatedObject(vc, CTGDiagTimeKey, @(now), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSUInteger count = 0;
+    for (UIView *v in host.subviews) if (v.tag == CTGGlassTag) count++;
+    CGRect title = [label convertRect:label.bounds toView:host];
+    NSLog(@"[ChatTitleGlass][diag] vc=%@ host=%@ title=(%.1f,%.1f %.1fx%.1f) capsule=(%.1f,%.1f %.1fx%.1f) overlays=%lu textLen=%lu", NSStringFromClass(vc.class), NSStringFromClass(host.class), title.origin.x, title.origin.y, title.size.width, title.size.height, capsule.origin.x, capsule.origin.y, capsule.size.width, capsule.size.height, (unsigned long)count, (unsigned long)label.text.length);
+#endif
 }
 
 static BOOL CTGIsTitleAccessory(UIView *v) {
@@ -85,13 +100,19 @@ static BOOL CTGIsTitleAccessory(UIView *v) {
 
 static void CTGApply(UIViewController *vc) {
     if (!CTGIsChatController(vc) || !vc.view.window) return;
+    if (vc.navigationController && vc.navigationController.topViewController != vc) {
+        UIView *oldGlass = [vc.navigationController.navigationBar viewWithTag:CTGGlassTag];
+        oldGlass.hidden = YES;
+        return;
+    }
     UILabel *label = CTGFindTitle(vc);
     if (!label) return;
 
     // The WeChat label is intentionally never moved, resized, recolored or
     // reconfigured. The glass is a separate passive sibling behind the header.
     UINavigationBar *bar = vc.navigationController.navigationBar;
-    UIView *host = (bar && [label isDescendantOfView:bar]) ? bar : vc.view;
+    UIView *host = bar ?: vc.view;
+    if (![label isDescendantOfView:host]) host = label.superview ?: vc.view;
     CGRect title = [label convertRect:label.bounds toView:host];
     CGFloat hostWidth = CGRectGetWidth(host.bounds);
     CGFloat centerY = CGRectGetMidY(title);
@@ -116,9 +137,12 @@ static void CTGApply(UIViewController *vc) {
     CGFloat capsuleY = centerY - CTGCapsuleHeight / 2.0;
     CGRect capsule = CGRectMake((hostWidth - capsuleW) / 2.0, capsuleY, capsuleW, CTGCapsuleHeight);
 
-    UIVisualEffectView *glass = CTGGetGlass(vc);
+    UIVisualEffectView *glass = CTGGetGlass(host);
+    glass.hidden = NO;
     if (glass.superview != host) {
         [glass removeFromSuperview];
+        [host insertSubview:glass belowSubview:label];
+    } else {
         [host insertSubview:glass belowSubview:label];
     }
     glass.frame = capsule;
@@ -132,6 +156,7 @@ static void CTGApply(UIViewController *vc) {
     glass.layer.masksToBounds = NO;
     glass.contentView.layer.cornerRadius = CTGCapsuleHeight / 2.0;
     glass.contentView.clipsToBounds = YES;
+    CTGLogLayout(vc, label, host, capsule);
 }
 
 
