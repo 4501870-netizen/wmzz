@@ -15,7 +15,7 @@ jobs:
       - name: Set up Theos
         run: |
           git clone --depth 1 https://github.com/theos/theos.git "$GITHUB_WORKSPACE/theos"
-          git clone --depth 1 https://github.com/theos/sdks.git "$GITHUB_WORKSPACE/theos/sdks"
+          git clone --depth 1 https://github.com/theos/sdks.git "$GITHUB_WORKSPACE/theos/sdks" || true
           "$GITHUB_WORKSPACE/theos/bin/install-toolchain" || true
       - name: Build rootless package
         working-directory: WCPulseIntegrated
