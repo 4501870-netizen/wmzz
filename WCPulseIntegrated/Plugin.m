@@ -100,13 +100,11 @@ static void ItemDataUpdate(id self, SEL cmd, __unsafe_unretained id data) {
 static void InputInstallLayout(id self, SEL cmd);
 static void TitleInstallLayout(id self, SEL cmd);
 static void TitleInstallAppear(id self, SEL cmd, BOOL animated);
+static void WindowInstallLayout(id self, SEL cmd);
 static void InstallControllerTitleHooks(void) {
-    Class base = UIViewController.class;
-    Hook(base, @selector(viewWillAppear:), (IMP)TitleInstallAppear, "v@:B");
-    // viewDidAppear runs after the controller is attached to a window, so
-    // global capsules can install on ordinary pages without custom hooks.
-    Hook(base, @selector(viewDidAppear:), (IMP)TitleInstallAppear, "v@:B");
-    Hook(WCClass(@"NewMainFrameViewController"), @selector(viewDidLayoutSubviews), (IMP)TitleInstallLayout, "v@:");
+    // A single UIWindow hook covers all visible app pages without swizzling
+    // UIViewController subclasses (which can recurse through super calls).
+    Hook(UIWindow.class, @selector(layoutSubviews), (IMP)WindowInstallLayout, "v@:");
 }
 static void InstallUnreadHooks(void) {
     if (!gOriginals) gOriginals = [NSMutableDictionary dictionary];
@@ -513,6 +511,24 @@ static void InstallInputForController(id self) { InstallInputQuickActions((UIVie
 static void InputInstallLayout(id self, SEL cmd) { IMP old = Original(self,cmd); if (old) ((void(*)(id,SEL))old)(self,cmd); InstallInputForController(self); CTGApply((UIViewController *)self); }
 static void TitleInstallLayout(id self, SEL cmd) { IMP old = Original(self,cmd); if (old) ((void(*)(id,SEL))old)(self,cmd); CTGApply((UIViewController *)self); }
 static void TitleInstallAppear(id self, SEL cmd, BOOL animated) { IMP old = Original(self,cmd); if (old) ((void(*)(id,SEL,BOOL))old)(self,cmd,animated); CTGApply((UIViewController *)self); }
+static void WindowInstallLayout(id self, SEL cmd) {
+    IMP old = Original(self, cmd);
+    if (old) ((void (*)(id, SEL))old)(self, cmd);
+    UIWindow *window = (UIWindow *)self;
+    UIViewController *root = window.rootViewController;
+    if (!root || !window.isKeyWindow) return;
+    NSMutableArray<UIViewController *> *queue = [NSMutableArray arrayWithObject:root];
+    for (NSUInteger i = 0; i < queue.count && i < 128; i++) {
+        UIViewController *vc = queue[i];
+        if (vc.isViewLoaded && vc.view.window == window) CTGApply(vc);
+        if (vc.presentedViewController) [queue addObject:vc.presentedViewController];
+        [queue addObjectsFromArray:vc.childViewControllers];
+        if ([vc isKindOfClass:UINavigationController.class]) {
+            UIViewController *top = ((UINavigationController *)vc).topViewController;
+            if (top && ![queue containsObject:top]) [queue addObject:top];
+        }
+    }
+}
 
 @interface WCPulseInputQuickActionsViewController : UITableViewController @end
 @implementation WCPulseInputQuickActionsViewController
