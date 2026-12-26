@@ -100,32 +100,13 @@ static void ItemDataUpdate(id self, SEL cmd, __unsafe_unretained id data) {
 static void InputInstallLayout(id self, SEL cmd);
 static void TitleInstallLayout(id self, SEL cmd);
 static void TitleInstallAppear(id self, SEL cmd, BOOL animated);
-static BOOL ClassOwnsSelector(Class cls, SEL selector) {
-    unsigned int count = 0;
-    Method *methods = class_copyMethodList(cls, &count);
-    BOOL found = NO;
-    for (unsigned int i = 0; i < count; i++) if (method_getName(methods[i]) == selector) { found = YES; break; }
-    free(methods);
-    return found;
-}
 static void InstallControllerTitleHooks(void) {
     Class base = UIViewController.class;
     Hook(base, @selector(viewWillAppear:), (IMP)TitleInstallAppear, "v@:B");
+    // viewDidAppear runs after the controller is attached to a window, so
+    // global capsules can install on ordinary pages without custom hooks.
     Hook(base, @selector(viewDidAppear:), (IMP)TitleInstallAppear, "v@:B");
-    Hook(base, @selector(viewDidLayoutSubviews), (IMP)TitleInstallLayout, "v@:");
-    int count = objc_getClassList(NULL, 0);
-    Class *classes = count > 0 ? (Class *)calloc((size_t)count, sizeof(Class)) : NULL;
-    if (!classes) return;
-    count = objc_getClassList(classes, count);
-    SEL will = @selector(viewWillAppear:), did = @selector(viewDidAppear:), layout = @selector(viewDidLayoutSubviews);
-    for (int i = 0; i < count; i++) {
-        Class cls = classes[i];
-        if (cls == base || !class_isSubclassOfClass(cls, base)) continue;
-        if (ClassOwnsSelector(cls, will)) Hook(cls, will, (IMP)TitleInstallAppear, "v@:B");
-        if (ClassOwnsSelector(cls, did)) Hook(cls, did, (IMP)TitleInstallAppear, "v@:B");
-        if (ClassOwnsSelector(cls, layout)) Hook(cls, layout, (IMP)TitleInstallLayout, "v@:");
-    }
-    free(classes);
+    Hook(WCClass(@"NewMainFrameViewController"), @selector(viewDidLayoutSubviews), (IMP)TitleInstallLayout, "v@:");
 }
 static void InstallUnreadHooks(void) {
     if (!gOriginals) gOriginals = [NSMutableDictionary dictionary];
