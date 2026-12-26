@@ -35,6 +35,8 @@ static void CTGCollectLabels(UIView *root, UINavigationBar *bar, NSMutableArray<
     for (UIView *v in bar.subviews) {
         [report appendFormat:@"barChild=%@ frame=%@ hidden=%d\\n", NSStringFromClass(v.class), NSStringFromCGRect(v.frame), v.hidden];
     }
+    NSMutableArray<UILabel *> *labels=[NSMutableArray array];
+    CTGCollectLabels((UINavigationBar *)bar,(UINavigationBar *)bar,labels);
     NSUInteger n=0;
     for (UILabel *candidate in labels) {
         CGRect f=[candidate convertRect:candidate.bounds toView:bar];
