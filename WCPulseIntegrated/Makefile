@@ -8,6 +8,6 @@ TWEAK_NAME = WCPulseReplica
 PACKAGE_NAME = com.example.wechat.wcpulsereplica
 WCPulseReplica_FILES = Plugin.m
 WCPulseReplica_FRAMEWORKS = Foundation UIKit QuartzCore
-WCPulseReplica_CFLAGS = -fobjc-arc -fblocks
+WCPulseReplica_CFLAGS = -fobjc-arc -fblocks -Wno-deprecated-declarations
 
 include $(THEOS_MAKE_PATH)/tweak.mk
