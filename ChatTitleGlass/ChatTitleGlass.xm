@@ -1,196 +1,183 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import <CoreFoundation/CoreFoundation.h>
 #import <math.h>
 
-static const void *CTGDiagTimeKey = &CTGDiagTimeKey;
-static const NSInteger CTGGlassTag = 0x435447;
-static const CGFloat CTGCapsuleHeight = 42.0;
 #define CTG_DIAGNOSTIC_MODE 1
+static const void *CTGControllerKey = &CTGControllerKey;
+static const void *CTGOriginalTitleKey = &CTGOriginalTitleKey;
+static const void *CTGOriginalTitleViewKey = &CTGOriginalTitleViewKey;
+static const void *CTGHeaderKey = &CTGHeaderKey;
+static const NSInteger CTGHeaderTag = 0x43544731;
+static const NSInteger CTGGlassTag = 0x43544732;
 
-static BOOL CTGIsChatController(UIViewController *vc) {
-    NSString *name = NSStringFromClass(vc.class).lowercaseString;
-    return [name containsString:@"chat"] || [name containsString:@"msgcontent"] || [name containsString:@"message"] || [name containsString:@"session"];
+// WCG-style dedicated title control: effect-backed capsule + native-styled text.
+@interface CTGTitleHeader : UIControl
+@property(nonatomic,strong) UIVisualEffectView *capsuleView;
+@property(nonatomic,strong) UILabel *titleLabel;
+@property(nonatomic,strong) UIView *contentRow;
+@property(nonatomic,assign) CGFloat maximumWidth;
+@property(nonatomic,assign) BOOL liquidCapsule;
+@property(nonatomic,assign) BOOL systemPlatter;
+- (void)setTitle:(NSString *)title sourceLabel:(UILabel *)source;
+@end
+
+@implementation CTGTitleHeader
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = UIColor.clearColor;
+        self.clipsToBounds = NO;
+        self.maximumWidth = 260.0;
+        id effect = nil;
+        Class cls = NSClassFromString(@"UIGlassEffect");
+        if (cls) { effect = [[cls alloc] init]; @try { [effect setValue:@0 forKey:@"style"]; } @catch (__unused NSException *e) {} }
+        if (![effect isKindOfClass:UIVisualEffect.class]) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
+        _capsuleView = [[UIVisualEffectView alloc] initWithEffect:effect];
+        _capsuleView.tag = CTGGlassTag;
+        _capsuleView.userInteractionEnabled = NO;
+        _capsuleView.clipsToBounds = YES;
+        _capsuleView.layer.borderWidth = 1.0;
+        _capsuleView.layer.borderColor = [UIColor colorWithWhite:1 alpha:.38].CGColor;
+        [self addSubview:_capsuleView];
+        _contentRow = [UIView new];
+        _contentRow.backgroundColor = UIColor.clearColor;
+        _contentRow.userInteractionEnabled = NO;
+        [self addSubview:_contentRow];
+        _titleLabel = [UILabel new];
+        _titleLabel.backgroundColor = UIColor.clearColor;
+        _titleLabel.textAlignment = NSTextAlignmentCenter;
+        _titleLabel.numberOfLines = 1;
+        _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        _titleLabel.userInteractionEnabled = NO;
+        [_contentRow addSubview:_titleLabel];
+    }
+    return self;
 }
+- (void)setTitle:(NSString *)title sourceLabel:(UILabel *)source {
+    _titleLabel.text = title ?: @"";
+    if (source) {
+        _titleLabel.font = source.font;
+        _titleLabel.textColor = source.textColor;
+        _titleLabel.highlightedTextColor = source.highlightedTextColor;
+        _titleLabel.shadowColor = source.shadowColor;
+        _titleLabel.shadowOffset = source.shadowOffset;
+        _titleLabel.adjustsFontSizeToFitWidth = source.adjustsFontSizeToFitWidth;
+        _titleLabel.minimumScaleFactor = source.minimumScaleFactor;
+        _titleLabel.baselineAdjustment = source.baselineAdjustment;
+        _titleLabel.semanticContentAttribute = source.semanticContentAttribute;
+    } else {
+        _titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+        _titleLabel.textColor = UIColor.labelColor;
+    }
+    [self invalidateIntrinsicContentSize];
+    [self setNeedsLayout];
+}
+- (CGSize)intrinsicContentSize {
+    CGFloat text = ceil([_titleLabel sizeThatFits:CGSizeMake(CGFLOAT_MAX, 28)].width);
+    CGFloat width = MIN(text + 32.0, self.maximumWidth);
+    return CGSizeMake(MAX(84.0, width), 44.0);
+}
+- (CGSize)sizeThatFits:(CGSize)size {
+    CGSize s = [self intrinsicContentSize];
+    if (size.width > 0) s.width = MIN(s.width, size.width);
+    return s;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat h = 44.0;
+    CGFloat w = MIN(CGRectGetWidth(self.bounds), self.maximumWidth);
+    CGFloat y = floor((CGRectGetHeight(self.bounds)-h)/2.0);
+    CGRect capsule = CGRectMake(floor((CGRectGetWidth(self.bounds)-w)/2.0), y, w, h);
+    _capsuleView.frame = capsule;
+    _capsuleView.layer.cornerRadius = h/2.0;
+    _capsuleView.contentView.layer.cornerRadius = h/2.0;
+    _capsuleView.contentView.clipsToBounds = YES;
+    _contentRow.frame = capsule;
+    _titleLabel.frame = CGRectInset(_contentRow.bounds, 14.0, 0.0);
+    _capsuleView.layer.shadowColor = UIColor.whiteColor.CGColor;
+    _capsuleView.layer.shadowOpacity = .16;
+    _capsuleView.layer.shadowRadius = 3.0;
+    _capsuleView.layer.shadowOffset = CGSizeZero;
+    _capsuleView.layer.masksToBounds = NO;
+}
+@end
 
 static BOOL CTGPref(NSString *key) {
-    id value = (__bridge_transfer id)CFPreferencesCopyAppValue((__bridge CFStringRef)key, CFSTR("com.wechat.liquidglass"));
-    if (!value) value = [[NSUserDefaults standardUserDefaults] objectForKey:key];
-    return [value respondsToSelector:@selector(boolValue)] ? [value boolValue] : NO;
+    id v = (__bridge_transfer id)CFPreferencesCopyAppValue((__bridge CFStringRef)key, CFSTR("com.wechat.liquidglass"));
+    if (!v) v = [[NSUserDefaults standardUserDefaults] objectForKey:key];
+    return [v respondsToSelector:@selector(boolValue)] ? [v boolValue] : NO;
 }
-
-static BOOL CTGGlobalEnabled(void) {
-    return CTGPref(@"wclg_global_title_capsule_enabled");
+static BOOL CTGGlobalEnabled(void) { return CTGPref(@"wclg_global_title_capsule_enabled"); }
+static BOOL CTGChatEnabled(void) { return CTGPref(@"flg_chat_title_capsule") || CTGPref(@"wclg_simulated_chat_title_capsule_enabled"); }
+static BOOL CTGIsChat(UIViewController *vc) {
+    NSString *n = NSStringFromClass(vc.class).lowercaseString;
+    return [n containsString:@"basemsgcontent"] || [n containsString:@"chat"] || [n containsString:@"msgcontent"] || [n containsString:@"session"];
 }
-
-static BOOL CTGChatEnabled(void) {
-    return CTGPref(@"flg_chat_title_capsule") || CTGPref(@"wclg_simulated_chat_title_capsule_enabled");
-}
-
-// Only accept labels in the real top navigation zone. This deliberately excludes
-// the pinned-message banner, which is lower in the conversation content view.
-static BOOL CTGTopCandidate(UILabel *label, UIWindow *window) {
-    if (!label.text.length || label.hidden || label.alpha < .1 || !window) return NO;
-    CGRect f = [label convertRect:label.bounds toView:window];
-    CGFloat w = CGRectGetWidth(window.bounds);
-    CGFloat top = window.safeAreaInsets.top;
-    CGFloat centerDistance = fabs(CGRectGetMidX(f) - w / 2.0);
-    return f.origin.y >= MAX(20.0, top - 8.0) && CGRectGetMidY(f) <= top + 76.0 && centerDistance <= w * .34;
-}
-
-static UILabel *CTGFindTopLabel(UIView *root, UIWindow *window, UILabel *best) {
-    for (UIView *v in root.subviews) {
-        if ([v isKindOfClass:UILabel.class] && CTGTopCandidate((UILabel *)v, window)) {
-            UILabel *label = (UILabel *)v;
-            CGRect a = [label convertRect:label.bounds toView:window];
-            CGRect b = best ? [best convertRect:best.bounds toView:window] : CGRectNull;
-            if (!best || CGRectGetMidY(a) < CGRectGetMidY(b) || (fabs(CGRectGetMidY(a) - CGRectGetMidY(b)) < 2.0 && CGRectGetWidth(a) > CGRectGetWidth(b))) best = label;
+static UILabel *CTGFindNavLabel(UINavigationBar *bar) {
+    UILabel *best=nil; CGFloat mid=CGRectGetMidX(bar.bounds);
+    for (UIView *v in bar.subviews) {
+        if ([v isKindOfClass:UILabel.class]) {
+            UILabel *l=(UILabel *)v; CGRect f=[l convertRect:l.bounds toView:bar];
+            if (!l.hidden && l.alpha>.1 && CGRectGetMidY(f)>0 && CGRectGetMidY(f)<CGRectGetHeight(bar.bounds) && fabs(CGRectGetMidX(f)-mid)<CGRectGetWidth(bar.bounds)*.36 && l.text.length) {
+                if (!best || CGRectGetMidY(f)<CGRectGetMidY([best convertRect:best.bounds toView:bar])) best=l;
+            }
         }
-        best = CTGFindTopLabel(v, window, best);
+        for (UIView *c in v.subviews) if ([c isKindOfClass:UILabel.class]) {
+            UILabel *l=(UILabel *)c; CGRect f=[l convertRect:l.bounds toView:bar];
+            if (!l.hidden && l.alpha>.1 && CGRectGetMidY(f)>0 && CGRectGetMidY(f)<CGRectGetHeight(bar.bounds) && fabs(CGRectGetMidX(f)-mid)<CGRectGetWidth(bar.bounds)*.36 && l.text.length) {
+                if (!best || CGRectGetMidY(f)<CGRectGetMidY([best convertRect:best.bounds toView:bar])) best=l;
+            }
+        }
     }
     return best;
 }
-
-static UILabel *CTGFindTitle(UIViewController *vc) {
-    UIWindow *window = vc.view.window;
-    if (!window) return nil;
-
-    // Prefer the system navigation title and titleView when present.
-    UINavigationBar *bar = vc.navigationController.navigationBar;
-    UILabel *label = nil;
-    if (bar) label = CTGFindTopLabel(bar, window, nil);
-    if (!label && [vc.navigationItem.titleView isKindOfClass:UILabel.class]) {
-        UILabel *candidate = (UILabel *)vc.navigationItem.titleView;
-        if (CTGTopCandidate(candidate, window)) label = candidate;
-    }
-    // Fallback for WeChat's custom header: choose only the highest centered label
-    // in the top safe-area band, never a label from the message list.
-    if (!label) label = CTGFindTopLabel(vc.view, window, nil);
-    if (!label && bar) label = CTGFindTopLabel(vc.navigationController.view, window, nil);
-    return label;
-}
-
-static void CTGCollectRowViews(UIView *root, NSMutableArray<UIView *> *out) {
-    for (UIView *v in root.subviews) {
-        if (![v isKindOfClass:UIVisualEffectView.class]) [out addObject:v];
-        CTGCollectRowViews(v, out);
-    }
-}
-
-static UIVisualEffectView *CTGGetGlass(UIView *host) {
-    UIView *existing = [host viewWithTag:CTGGlassTag];
-    if ([existing isKindOfClass:UIVisualEffectView.class]) return (UIVisualEffectView *)existing;
-    id effect = nil;
-    Class glassClass = NSClassFromString(@"UIGlassEffect");
-    if (glassClass) {
-        effect = [[glassClass alloc] init];
-        @try { [effect setValue:@0 forKey:@"style"]; } @catch (__unused NSException *e) {}
-    }
-    if (![effect isKindOfClass:UIVisualEffect.class]) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
-    UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:effect];
-    glass.tag = CTGGlassTag;
-    glass.userInteractionEnabled = NO;
-    glass.clipsToBounds = YES;
-    glass.layer.borderWidth = 0.7;
-    glass.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:.5].CGColor;
-    return glass;
-}
-
-static void CTGLogLayout(UIViewController *vc, UILabel *label, UIView *host, CGRect capsule) {
+static void CTGLog(UIViewController *vc, CTGTitleHeader *h, UINavigationItem *item) {
 #if CTG_DIAGNOSTIC_MODE
-    CFTimeInterval now = CACurrentMediaTime();
-    NSNumber *last = objc_getAssociatedObject(vc, CTGDiagTimeKey);
-    if (last && now - last.doubleValue < 0.8) return;
-    objc_setAssociatedObject(vc, CTGDiagTimeKey, @(now), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    NSUInteger count = 0;
-    for (UIView *v in host.subviews) if (v.tag == CTGGlassTag) count++;
-    CGRect title = [label convertRect:label.bounds toView:host];
-    NSLog(@"[ChatTitleGlass][diag] vc=%@ host=%@ global=%d chat=%d title=(%.1f,%.1f %.1fx%.1f) capsule=(%.1f,%.1f %.1fx%.1f) overlays=%lu textLen=%lu", NSStringFromClass(vc.class), NSStringFromClass(host.class), CTGGlobalEnabled(), CTGChatEnabled(), title.origin.x, title.origin.y, title.size.width, title.size.height, capsule.origin.x, capsule.origin.y, capsule.size.width, capsule.size.height, (unsigned long)count, (unsigned long)label.text.length);
+    NSLog(@"[ChatTitleGlass][diag] vc=%@ titleView=%@ frame=(%.1f,%.1f,%.1f,%.1f) titleLen=%lu global=%d chat=%d", NSStringFromClass(vc.class), NSStringFromClass(item.titleView.class), item.titleView.frame.origin.x,item.titleView.frame.origin.y,item.titleView.frame.size.width,item.titleView.frame.size.height,(unsigned long)h.titleLabel.text.length,CTGGlobalEnabled(),CTGChatEnabled());
 #endif
 }
-
-static BOOL CTGIsTitleAccessory(UIView *v) {
-    return [v isKindOfClass:UILabel.class] || [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UIButton.class];
+static void CTGRestore(UIViewController *vc) {
+    UINavigationItem *item=vc.navigationItem;
+    UIView *orig=objc_getAssociatedObject(vc,CTGOriginalTitleViewKey);
+    NSString *title=objc_getAssociatedObject(vc,CTGOriginalTitleKey);
+    if (item.titleView && [item.titleView isKindOfClass:CTGTitleHeader.class]) item.titleView=orig;
+    if (title && !item.titleView) item.title=title;
+    objc_setAssociatedObject(vc,CTGHeaderKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
-
 static void CTGApply(UIViewController *vc) {
-    if (!vc.view.window) return;
-    BOOL isChat = CTGIsChatController(vc);
-    BOOL globalOn = CTGGlobalEnabled();
-    BOOL chatOn = CTGChatEnabled();
-    if ((!isChat && !globalOn) || (isChat && !globalOn && !chatOn)) {
-        UIView *old = [vc.navigationController.navigationBar viewWithTag:CTGGlassTag];
-        old.hidden = YES;
-        return;
-    }
-    UINavigationController *nav = vc.navigationController;
-    if (nav && nav.topViewController != vc) {
-        [nav.navigationBar viewWithTag:CTGGlassTag].hidden = YES;
-        return;
-    }
-    UILabel *label = CTGFindTitle(vc);
-    if (!label) return;
-
-    // Preserve native label content/style. Add one capsule to the nav bar,
-    // below the title's direct containing item (not below a nested UILabel).
-    UINavigationBar *bar = nav.navigationBar;
-    // Use the label's own container: UIKit requires the target sibling to share
-    // its superview, and this keeps the native title rendered above the glass.
-    UIView *host = label.superview ?: bar;
-    if (!host) return;
-    CGRect title = [label convertRect:label.bounds toView:host];
-    CGFloat hostWidth = CGRectGetWidth(host.bounds);
-    CGFloat centerY = CGRectGetMidY(title);
-    CGFloat minX = CGRectGetMinX(title), maxX = CGRectGetMaxX(title);
-
-    NSMutableArray<UIView *> *views = [NSMutableArray array];
-    CTGCollectRowViews(host, views);
-    for (UIView *v in views) {
-        if (v == label || !CTGIsTitleAccessory(v) || v.hidden || v.alpha < .1) continue;
-        CGRect f = [v convertRect:v.bounds toView:host];
-        if (CGRectIsEmpty(f) || CGRectGetWidth(f) > 44.0 || fabs(CGRectGetMidY(f) - centerY) > 14.0) continue;
-        CGFloat gap = MAX(minX - CGRectGetMaxX(f), CGRectGetMinX(f) - maxX);
-        if (gap <= 20.0) {
-            minX = MIN(minX, CGRectGetMinX(f));
-            maxX = MAX(maxX, CGRectGetMaxX(f));
-        }
-    }
-
-    CGFloat contentW = MAX(0.0, maxX - minX);
-    CGFloat capsuleW = MIN(contentW + 28.0, hostWidth - 132.0);
-    capsuleW = MAX(96.0, capsuleW);
-    CGFloat capsuleY = centerY - CTGCapsuleHeight / 2.0;
-    CGRect capsule = CGRectMake((hostWidth - capsuleW) / 2.0, capsuleY, capsuleW, CTGCapsuleHeight);
-
-    UIVisualEffectView *glass = CTGGetGlass(host);
-    glass.hidden = NO;
-    if (glass.superview != host) {
-        [glass removeFromSuperview];
-        [host insertSubview:glass belowSubview:label];
+    if (!vc.isViewLoaded || !vc.view.window || !vc.navigationController) return;
+    BOOL global=CTGGlobalEnabled(), chat=CTGIsChat(vc);
+    if (!global && !(chat && CTGChatEnabled())) { CTGRestore(vc); return; }
+    UINavigationItem *item=vc.navigationItem;
+    CTGTitleHeader *header=objc_getAssociatedObject(vc,CTGHeaderKey);
+    if (!header) {
+        objc_setAssociatedObject(vc,CTGOriginalTitleKey,item.title ?: @"",OBJC_ASSOCIATION_COPY_NONATOMIC);
+        objc_setAssociatedObject(vc,CTGOriginalTitleViewKey,item.titleView,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        UILabel *native=CTGFindNavLabel(vc.navigationController.navigationBar);
+        NSString *text=item.titleView.accessibilityLabel ?: item.title ?: native.text ?: @"";
+        header=[[CTGTitleHeader alloc] initWithFrame:CGRectMake(0,0,96,44)];
+        header.maximumWidth=MAX(96, CGRectGetWidth(vc.view.bounds)-132.0);
+        [header setTitle:text sourceLabel:native];
+        objc_setAssociatedObject(vc,CTGHeaderKey,header,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     } else {
-        [host insertSubview:glass belowSubview:label];
+        UILabel *native=CTGFindNavLabel(vc.navigationController.navigationBar);
+        if (native && ![native isDescendantOfView:header]) [header setTitle:native.text sourceLabel:native];
     }
-    glass.frame = capsule;
-    glass.layer.cornerRadius = CTGCapsuleHeight / 2.0;
-    glass.layer.borderWidth = 1.0;
-    glass.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.32].CGColor;
-    glass.layer.shadowColor = UIColor.whiteColor.CGColor;
-    glass.layer.shadowOpacity = 0.18;
-    glass.layer.shadowRadius = 3.0;
-    glass.layer.shadowOffset = CGSizeMake(0, 0);
-    glass.layer.masksToBounds = NO;
-    glass.contentView.layer.cornerRadius = CTGCapsuleHeight / 2.0;
-    glass.contentView.clipsToBounds = YES;
-    CTGLogLayout(vc, label, host, capsule);
+    header.maximumWidth=MAX(96,CGRectGetWidth(vc.view.bounds)-132.0);
+    [header invalidateIntrinsicContentSize];
+    if (item.titleView != header) item.titleView=header;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (vc.navigationController.topViewController != vc || item.titleView != header) return;
+        [header setNeedsLayout]; [header layoutIfNeeded];
+        CTGLog(vc,header,item);
+    });
 }
-
-
 %hook UIViewController
-- (void)viewDidLayoutSubviews {
+- (void)viewDidLayoutSubviews { %orig; CTGApply(self); }
+- (void)viewWillAppear:(BOOL)animated { %orig; CTGApply(self); }
+- (void)viewDidAppear:(BOOL)animated { %orig; CTGApply(self); }
+- (void)viewWillDisappear:(BOOL)animated {
     %orig;
-    CTGApply(self);
-}
-- (void)viewDidAppear:(BOOL)animated {
-    %orig;
-    CTGApply(self);
+    if (self.navigationController.topViewController != self) CTGRestore(self);
 }
 %end
