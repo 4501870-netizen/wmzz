@@ -12,6 +12,20 @@ static BOOL CTGIsChatController(UIViewController *vc) {
     return [name containsString:@"chat"] || [name containsString:@"msgcontent"] || [name containsString:@"message"] || [name containsString:@"session"];
 }
 
+static BOOL CTGPref(NSString *key) {
+    id value = CFPreferencesCopyAppValue((__bridge CFStringRef)key, CFSTR("com.wechat.liquidglass"));
+    if (!value) value = [[NSUserDefaults standardUserDefaults] objectForKey:key];
+    return [value respondsToSelector:@selector(boolValue)] ? [value boolValue] : NO;
+}
+
+static BOOL CTGGlobalEnabled(void) {
+    return CTGPref(@"wclg_global_title_capsule_enabled");
+}
+
+static BOOL CTGChatEnabled(void) {
+    return CTGPref(@"flg_chat_title_capsule") || CTGPref(@"wclg_simulated_chat_title_capsule_enabled");
+}
+
 // Only accept labels in the real top navigation zone. This deliberately excludes
 // the pinned-message banner, which is lower in the conversation content view.
 static BOOL CTGTopCandidate(UILabel *label, UIWindow *window) {
@@ -90,7 +104,7 @@ static void CTGLogLayout(UIViewController *vc, UILabel *label, UIView *host, CGR
     NSUInteger count = 0;
     for (UIView *v in host.subviews) if (v.tag == CTGGlassTag) count++;
     CGRect title = [label convertRect:label.bounds toView:host];
-    NSLog(@"[ChatTitleGlass][diag] vc=%@ host=%@ title=(%.1f,%.1f %.1fx%.1f) capsule=(%.1f,%.1f %.1fx%.1f) overlays=%lu textLen=%lu", NSStringFromClass(vc.class), NSStringFromClass(host.class), title.origin.x, title.origin.y, title.size.width, title.size.height, capsule.origin.x, capsule.origin.y, capsule.size.width, capsule.size.height, (unsigned long)count, (unsigned long)label.text.length);
+    NSLog(@"[ChatTitleGlass][diag] vc=%@ host=%@ global=%d chat=%d title=(%.1f,%.1f %.1fx%.1f) capsule=(%.1f,%.1f %.1fx%.1f) overlays=%lu textLen=%lu", NSStringFromClass(vc.class), NSStringFromClass(host.class), CTGGlobalEnabled(), CTGChatEnabled(), title.origin.x, title.origin.y, title.size.width, title.size.height, capsule.origin.x, capsule.origin.y, capsule.size.width, capsule.size.height, (unsigned long)count, (unsigned long)label.text.length);
 #endif
 }
 
@@ -99,20 +113,28 @@ static BOOL CTGIsTitleAccessory(UIView *v) {
 }
 
 static void CTGApply(UIViewController *vc) {
-    if (!CTGIsChatController(vc) || !vc.view.window) return;
-    if (vc.navigationController && vc.navigationController.topViewController != vc) {
-        UIView *oldGlass = [vc.navigationController.navigationBar viewWithTag:CTGGlassTag];
-        oldGlass.hidden = YES;
+    if (!vc.view.window) return;
+    BOOL isChat = CTGIsChatController(vc);
+    BOOL globalOn = CTGGlobalEnabled();
+    BOOL chatOn = CTGChatEnabled();
+    if ((!isChat && !globalOn) || (isChat && !globalOn && !chatOn)) {
+        UIView *old = [vc.navigationController.navigationBar viewWithTag:CTGGlassTag];
+        old.hidden = YES;
+        return;
+    }
+    UINavigationController *nav = vc.navigationController;
+    if (nav && nav.topViewController != vc) {
+        [nav.navigationBar viewWithTag:CTGGlassTag].hidden = YES;
         return;
     }
     UILabel *label = CTGFindTitle(vc);
     if (!label) return;
 
-    // The WeChat label is intentionally never moved, resized, recolored or
-    // reconfigured. The glass is a separate passive sibling behind the header.
-    UINavigationBar *bar = vc.navigationController.navigationBar;
-    UIView *host = bar ?: vc.view;
-    if (![label isDescendantOfView:host]) host = label.superview ?: vc.view;
+    // Preserve native label content/style. Add one capsule to the nav bar,
+    // below the title's direct containing item (not below a nested UILabel).
+    UINavigationBar *bar = nav.navigationBar;
+    UIView *host = bar ?: label.superview;
+    if (!host) return;
     CGRect title = [label convertRect:label.bounds toView:host];
     CGFloat hostWidth = CGRectGetWidth(host.bounds);
     CGFloat centerY = CGRectGetMidY(title);
