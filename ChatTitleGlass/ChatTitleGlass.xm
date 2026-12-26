@@ -133,7 +133,9 @@ static void CTGApply(UIViewController *vc) {
     // Preserve native label content/style. Add one capsule to the nav bar,
     // below the title's direct containing item (not below a nested UILabel).
     UINavigationBar *bar = nav.navigationBar;
-    UIView *host = bar ?: label.superview;
+    // Use the label's own container: UIKit requires the target sibling to share
+    // its superview, and this keeps the native title rendered above the glass.
+    UIView *host = label.superview ?: bar;
     if (!host) return;
     CGRect title = [label convertRect:label.bounds toView:host];
     CGFloat hostWidth = CGRectGetWidth(host.bounds);
