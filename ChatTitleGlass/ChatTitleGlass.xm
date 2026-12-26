@@ -18,7 +18,12 @@ static void CTGCollectLabels(UIView *root, UINavigationBar *bar, NSMutableArray<
 @interface CTGTitleHeader : UIControl
 @property(nonatomic,strong) UIVisualEffectView *capsuleView;
 @property(nonatomic,strong) UILabel *titleLabel;
+@property(nonatomic,strong) UILabel *memberLabel;
+@property(nonatomic,strong) UIImageView *muteImageView;
 @property(nonatomic,strong) UIView *contentRow;
+@property(nonatomic,strong) UIView *nativeContentView;
+- (void)setNativeContentView:(UIView *)view;
+- (void)setMemberText:(NSString *)memberText muteImage:(UIImage *)muteImage;
 @property(nonatomic,assign) CGFloat maximumWidth;
 @property(nonatomic,assign) BOOL liquidCapsule;
 @property(nonatomic,assign) BOOL systemPlatter;
@@ -41,6 +46,35 @@ static void CTGCollectLabels(UIView *root, UINavigationBar *bar, NSMutableArray<
     for (UILabel *candidate in labels) {
         CGRect f=[candidate convertRect:candidate.bounds toView:bar];
         [report appendFormat:@"label%lu frame=%@ len=%lu class=%@\\n",(unsigned long)n++,NSStringFromCGRect(f),(unsigned long)candidate.text.length,NSStringFromClass(candidate.class)];
+    }
+    UIView *original=objc_getAssociatedObject(vc,CTGOriginalTitleViewKey);
+    [report appendFormat:@"originalTitleView=%@ frame=%@ itemTitleLen=%lu\\n",NSStringFromClass(original.class),NSStringFromCGRect(original.frame),(unsigned long)vc.navigationItem.title.length];
+    if (original) {
+        NSMutableArray<UIView *> *originalTree=[NSMutableArray arrayWithObject:original];
+        for (NSUInteger i=0;i<originalTree.count && i<100;i++) {
+            UIView *v=originalTree[i];
+            NSUInteger len=[v isKindOfClass:UILabel.class] ? ((UILabel *)v).text.length : 0;
+            [report appendFormat:@"originalView%lu class=%@ frame=%@ hidden=%d textLen=%lu children=%lu\\n",(unsigned long)i,NSStringFromClass(v.class),NSStringFromCGRect(v.frame),v.hidden,(unsigned long)len,(unsigned long)v.subviews.count];
+            [originalTree addObjectsFromArray:v.subviews];
+        }
+    }
+    NSMutableArray<UIView *> *tree=[NSMutableArray arrayWithObject:bar];
+    for (NSUInteger i=0;i<tree.count && i<180;i++) {
+        UIView *v=tree[i];
+        CGRect f=[v convertRect:v.bounds toView:bar];
+        NSUInteger len=0;
+        if ([v isKindOfClass:UILabel.class]) len=((UILabel *)v).text.length;
+        BOOL hasImage=([v isKindOfClass:UIImageView.class] && ((UIImageView *)v).image!=nil);
+        [report appendFormat:@"barView%lu class=%@ frame=%@ hidden=%d alpha=%.2f textLen=%lu hasImage=%d children=%lu\\n",(unsigned long)i,NSStringFromClass(v.class),NSStringFromCGRect(f),v.hidden,v.alpha,(unsigned long)len,hasImage,(unsigned long)v.subviews.count];
+        [tree addObjectsFromArray:v.subviews];
+    }
+    NSMutableArray<UIView *> *chatTree=[NSMutableArray arrayWithObject:vc.view];
+    for (NSUInteger i=0;i<chatTree.count && i<220;i++) {
+        UIView *v=chatTree[i];
+        NSUInteger len=[v isKindOfClass:UILabel.class]?((UILabel *)v).text.length:0;
+        BOOL hasImage=([v isKindOfClass:UIImageView.class] && ((UIImageView *)v).image!=nil);
+        [report appendFormat:@"chatView%lu class=%@ frame=%@ hidden=%d alpha=%.2f textLen=%lu hasImage=%d children=%lu\\n",(unsigned long)i,NSStringFromClass(v.class),NSStringFromCGRect([v convertRect:v.bounds toView:vc.view]),v.hidden,v.alpha,(unsigned long)len,hasImage,(unsigned long)v.subviews.count];
+        [chatTree addObjectsFromArray:v.subviews];
     }
     UIPasteboard.generalPasteboard.string = report;
     UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
@@ -100,16 +134,26 @@ static void CTGCollectLabels(UIView *root, UINavigationBar *bar, NSMutableArray<
     [self invalidateIntrinsicContentSize];
     [self setNeedsLayout];
 }
+- (void)setNativeContentView:(UIView *)view {
+    if (_nativeContentView==view) return;
+    [_nativeContentView removeFromSuperview]; _nativeContentView=view;
+    if (view) { [_contentRow addSubview:view]; }
+    [self invalidateIntrinsicContentSize];
+    [self setNeedsLayout];
+}
+- (void)setMemberText:(NSString *)memberText muteImage:(UIImage *)muteImage {
+    if (!_memberLabel) { _memberLabel=[UILabel new]; _memberLabel.font=[UIFont systemFontOfSize:12]; _memberLabel.textColor=_titleLabel.textColor; _memberLabel.userInteractionEnabled=NO; [_contentRow addSubview:_memberLabel]; }
+    _memberLabel.text=memberText;
+    if (!_muteImageView) { _muteImageView=[UIImageView new]; _muteImageView.contentMode=UIViewContentModeScaleAspectFit; _muteImageView.userInteractionEnabled=NO; [_contentRow addSubview:_muteImageView]; }
+    _muteImageView.image=muteImage; [self setNeedsLayout];
+}
 - (CGSize)intrinsicContentSize {
-    CGFloat text = ceil([_titleLabel sizeThatFits:CGSizeMake(CGFLOAT_MAX, 28)].width);
-    CGFloat width = MIN(text + 32.0, self.maximumWidth);
-    return CGSizeMake(MAX(84.0, width), 44.0);
+    CGFloat w=ceil([_titleLabel sizeThatFits:CGSizeMake(CGFLOAT_MAX,28)].width)+32.0;
+    if (_memberLabel.text.length) w+=ceil([_memberLabel sizeThatFits:CGSizeMake(CGFLOAT_MAX,24)].width)+4;
+    if (_muteImageView.image) w+=18;
+    return CGSizeMake(MIN(MAX(84.0,w),self.maximumWidth),44.0);
 }
-- (CGSize)sizeThatFits:(CGSize)size {
-    CGSize s = [self intrinsicContentSize];
-    if (size.width > 0) s.width = MIN(s.width, size.width);
-    return s;
-}
+- (CGSize)sizeThatFits:(CGSize)size { CGSize s=[self intrinsicContentSize]; if(size.width>0)s.width=MIN(s.width,size.width); return s; }
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat h = 44.0;
@@ -121,7 +165,21 @@ static void CTGCollectLabels(UIView *root, UINavigationBar *bar, NSMutableArray<
     _capsuleView.contentView.layer.cornerRadius = h/2.0;
     _capsuleView.contentView.clipsToBounds = YES;
     _contentRow.frame = capsule;
-    _titleLabel.frame = CGRectInset(_contentRow.bounds, 14.0, 0.0);
+    CGFloat pad=12.0, x=pad;
+    if (_nativeContentView) {
+        CGSize n=[_nativeContentView sizeThatFits:CGSizeMake(MAX(0,w-2*pad),h)];
+        CGFloat nw=MIN(ceil(n.width),MAX(0,w-2*pad));
+        _nativeContentView.frame=CGRectMake(x,0,nw,h);
+        _titleLabel.hidden=YES; _memberLabel.hidden=YES; _muteImageView.hidden=YES;
+    } else {
+        CGFloat mw=_memberLabel.text.length?ceil([_memberLabel sizeThatFits:CGSizeMake(w,h)].width):0;
+        CGFloat iw=_muteImageView.image?14:0;
+        CGFloat gaps=(mw>0?4:0)+(iw>0?4:0);
+        CGFloat titleW=MAX(0,w-2*pad-mw-iw-gaps);
+        _titleLabel.frame=CGRectMake(x,0,titleW,h); x+=titleW;
+        _memberLabel.hidden=(mw<=0); if(mw>0){_memberLabel.frame=CGRectMake(x+4,0,mw,h);x+=mw+4;}
+        _muteImageView.hidden=(iw<=0); if(iw>0)_muteImageView.frame=CGRectMake(x+4,(h-iw)/2,iw,iw);
+    }
     _capsuleView.layer.shadowColor = UIColor.whiteColor.CGColor;
     _capsuleView.layer.shadowOpacity = .16;
     _capsuleView.layer.shadowRadius = 3.0;
