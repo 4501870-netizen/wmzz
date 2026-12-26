@@ -106,7 +106,7 @@ static void ItemDataUpdate(id self, SEL cmd, __unsafe_unretained id data) {
 static void TitleInstallLayout(id self, SEL cmd);
 static void TitleInstallAppear(id self, SEL cmd, BOOL animated);
 static void InputInstallLayout(id self, SEL cmd);
-static void NativePinnedNavLayout(id self, SEL cmd);
+static void PinnedRowLayout(id self, SEL cmd);
 static void InstallInputForController(id self);
 static void HookControllerOverrides(void) {
     int count = objc_getClassList(NULL, 0);
@@ -134,7 +134,7 @@ static void InstallUnreadHooks(void) {
     Hook(WCClass(@"UIViewController"), @selector(viewWillAppear:), (IMP)TitleInstallAppear, "v@:B");
     Hook(WCClass(@"UIViewController"), @selector(viewDidAppear:), (IMP)TitleInstallAppear, "v@:B");
     HookControllerOverrides();
-    Hook(WCClass(@"MMNewMsgContentNavBar"), @selector(layoutSubviews), (IMP)NativePinnedNavLayout, "v@:");
+    Hook(WCClass(@"MMMsgCommonTipsView"), @selector(layoutSubviews), (IMP)PinnedRowLayout, "v@:");
     Class cls = WCClass(@"MainFrameItemView");
     Hook(cls, NSSelectorFromString(@"updateMessageLabel"), (IMP)ItemMessageUpdate, "v@:");
     Hook(cls, NSSelectorFromString(@"updateWithCellData:"), (IMP)ItemDataUpdate, "v24@0:8@16");
@@ -595,71 +595,33 @@ static void WCPinLayers(CALayer *layer, NSMutableString *out, NSUInteger depth) 
     NSUInteger count=0;
     for (CALayer *sub in layer.sublayers) { if (++count>30) break; WCPinLayers(sub,out,depth+1); }
 }
-static NSString *WCPinSnapshot(UIView *nav) {
-    UIViewController *vc=nil;
-    for (UIResponder *r=nav;r;r=r.nextResponder) if ([r isKindOfClass:UIViewController.class]) { vc=(UIViewController *)r; break; }
-    UIView *root=vc.isViewLoaded ? vc.view : nav;
-    NSMutableString *out=[NSMutableString stringWithFormat:@"WCPulse pin inspection ctg040\nPrivacy: class/frame/colors/layer structure only; no text or image content.\niOS=%@ controller=%@ glassAvailable=%d root=%@ nav=%@\n",UIDevice.currentDevice.systemVersion,NSStringFromClass(vc.class),NSClassFromString(@"UIGlassEffect")!=Nil,NSStringFromCGRect(root.bounds),NSStringFromCGRect([nav convertRect:nav.bounds toView:root])];
-    NSMutableArray<UIView *> *views=[NSMutableArray arrayWithObject:root];
-    NSMutableArray<NSNumber *> *parents=[NSMutableArray arrayWithObject:@(-1)];
-    BOOL truncated=NO;
-    for (NSUInteger i=0;i<views.count && i<1600;i++) {
-        UIView *v=views[i];
-        CGRect f=[v convertRect:v.bounds toView:root];
-        [out appendFormat:@"view=%lu parent=%@ class=%@ rect=%@ hidden=%d alpha=%.2f opaque=%d bg=%@ clips=%d subviews=%lu\n",(unsigned long)i,parents[i],NSStringFromClass(v.class),NSStringFromCGRect(f),v.hidden,v.alpha,v.opaque,WCPinColor(v.backgroundColor,v.traitCollection),v.clipsToBounds,(unsigned long)v.subviews.count];
-        // Detailed layers only in the upper half or the exact native pin nav.
-        if (v==nav || (CGRectGetMaxY(f)>0 && CGRectGetMinY(f)<root.bounds.size.height*0.55)) {
-            WCPinLayers(v.layer,out,0);
-            if ([v isKindOfClass:UIButton.class]) {
-                UIButton *b=(UIButton *)v;
-                [out appendFormat:@" button normalBG=%d selectedBG=%d highlightedBG=%d hasConfiguration=%d\n",[b backgroundImageForState:UIControlStateNormal]!=nil,[b backgroundImageForState:UIControlStateSelected]!=nil,[b backgroundImageForState:UIControlStateHighlighted]!=nil,b.configuration!=nil];
-            }
-            if ([v isKindOfClass:UIVisualEffectView.class]) [out appendFormat:@" effectClass=%@\n",NSStringFromClass(((UIVisualEffectView *)v).effect.class)];
-        }
-        for (UIView *child in v.subviews) {
-            if (views.count>=1600) { truncated=YES; break; }
-            [views addObject:child]; [parents addObject:@(i)];
-        }
+static const void *WCPinGlassKey = &WCPinGlassKey;
+static void StylePinnedRow(UIView *row) {
+    if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion < 26 ||
+        ![NSStringFromClass(row.class) isEqualToString:@"MMMsgCommonTipsView"]) return;
+    for (UIView *plate in row.subviews) {
+        CGRect b=plate.bounds;
+        if (CGRectGetWidth(b)<row.bounds.size.width*0.85 || CGRectGetHeight(b)<36 || CGRectGetHeight(b)>56) continue;
+        if (objc_getAssociatedObject(plate,WCPinGlassKey)) return;
+        plate.backgroundColor=UIColor.clearColor;
+        plate.layer.backgroundColor=UIColor.clearColor.CGColor;
+        id effect=nil; Class glassClass=NSClassFromString(@"UIGlassEffect");
+        if (glassClass) { effect=[[glassClass alloc] init]; @try { [effect setValue:@0 forKey:@"style"]; } @catch (__unused NSException *e) {} }
+        if (![effect isKindOfClass:UIVisualEffect.class]) effect=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
+        UIVisualEffectView *glass=[[UIVisualEffectView alloc] initWithEffect:effect];
+        glass.userInteractionEnabled=NO; glass.frame=plate.bounds;
+        glass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        glass.layer.cornerRadius=8.0; glass.clipsToBounds=YES; glass.layer.borderWidth=0.6;
+        glass.layer.borderColor=[UIColor colorWithWhite:1 alpha:0.30].CGColor;
+        [plate insertSubview:glass atIndex:0];
+        objc_setAssociatedObject(plate,WCPinGlassKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    [out appendFormat:@"end count=%lu truncated=%d\n",(unsigned long)views.count,truncated];
-    return out;
 }
-@interface WCPinInspector : NSObject <UIGestureRecognizerDelegate>
-- (void)inspect:(UILongPressGestureRecognizer *)gesture;
-@end
-@implementation WCPinInspector
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)a shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)b { (void)a; (void)b; return YES; }
-- (void)inspect:(UILongPressGestureRecognizer *)gesture {
-    if (gesture.state!=UIGestureRecognizerStateBegan) return;
-    UIView *nav=gesture.view;
-    UIViewController *vc=nil;
-    for (UIResponder *r=nav;r;r=r.nextResponder) if ([r isKindOfClass:UIViewController.class]) { vc=(UIViewController *)r; break; }
-    if (!vc || vc.presentedViewController) return;
-    NSString *report=WCPinSnapshot(nav);
-    NSString *filename=[NSString stringWithFormat:@"WCPulse-pin-%@.txt",NSUUID.UUID.UUIDString];
-    NSURL *url=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:filename]];
-    NSError *error=nil;
-    if (![report writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:&error]) return;
-    UIActivityViewController *share=[[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
-    share.popoverPresentationController.sourceView=nav;
-    share.popoverPresentationController.sourceRect=CGRectMake(nav.bounds.size.width*0.5,nav.bounds.size.height-1,1,1);
-    [vc presentViewController:share animated:YES completion:nil];
+static void PinnedRowLayout(id self, SEL cmd) {
+    if (!WCPulseEnterHook(self,cmd)) return;
+    @try { IMP old=Original(self,cmd); if(old)((void(*)(id,SEL))old)(self,cmd); StylePinnedRow((UIView *)self); }
+    @finally { WCPulseLeaveHook(self,cmd); }
 }
-@end
-static const void *WCPinInspectorKey=&WCPinInspectorKey;
-static void NativePinnedNavLayout(id self, SEL cmd) {
-    IMP old=Original(self,cmd);
-    if (old) ((void (*)(id,SEL))old)(self,cmd);
-    if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion<26) return;
-    UIView *nav=(UIView *)self;
-    if (objc_getAssociatedObject(nav,WCPinInspectorKey)) return;
-    WCPinInspector *target=[WCPinInspector new];
-    UILongPressGestureRecognizer *press=[[UILongPressGestureRecognizer alloc] initWithTarget:target action:@selector(inspect:)];
-    press.minimumPressDuration=1.5; press.cancelsTouchesInView=NO; press.delegate=target;
-    [nav addGestureRecognizer:press];
-    objc_setAssociatedObject(nav,WCPinInspectorKey,target,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-
 static void InputInstallLayout(id self, SEL cmd) {
     if (!WCPulseEnterHook(self, cmd)) return;
     @try {
