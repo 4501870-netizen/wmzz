@@ -120,8 +120,6 @@ static void InstallUnreadHooks(void) {
 #import <CoreFoundation/CoreFoundation.h>
 #import <math.h>
 
-#define CTG_DIAGNOSTIC_MODE 1
-static const void *CTGControllerKey = &CTGControllerKey;
 static const void *CTGOriginalTitleKey = &CTGOriginalTitleKey;
 static const void *CTGOriginalTitleViewKey = &CTGOriginalTitleViewKey;
 static const void *CTGHeaderKey = &CTGHeaderKey;
@@ -148,56 +146,6 @@ static void CTGCollectLabels(UIView *root, UINavigationBar *bar, NSMutableArray<
 @end
 
 @implementation CTGTitleHeader
-- (void)ctg_copyDiagnostic:(UILongPressGestureRecognizer *)gesture {
-    if (gesture.state != UIGestureRecognizerStateBegan) return;
-    UIViewController *vc = objc_getAssociatedObject(self, CTGControllerKey);
-    UINavigationItem *item = vc.navigationItem;
-    UIView *bar = vc.navigationController.navigationBar;
-    NSMutableString *report = [NSMutableString stringWithFormat:@"[ChatTitleGlass diag]\\ncontroller=%@\\nnavBar=%@ bounds=%@\\ntitleView=%@ frame=%@\\nheader frame=%@ size=%@ maxW=%.1f\\nlabel frame=%@ textLen=%lu\\nglobal=%d chat=%d\\n", NSStringFromClass(vc.class), NSStringFromClass(bar.class), NSStringFromCGRect(bar.bounds), NSStringFromClass(item.titleView.class), NSStringFromCGRect(item.titleView.frame), NSStringFromCGRect(self.frame), NSStringFromCGSize([self intrinsicContentSize]), self.maximumWidth, NSStringFromCGRect(self.titleLabel.frame), (unsigned long)self.titleLabel.text.length, CTGGlobalEnabled(), CTGChatEnabled()];
-    for (UIView *v in bar.subviews) {
-        [report appendFormat:@"barChild=%@ frame=%@ hidden=%d\\n", NSStringFromClass(v.class), NSStringFromCGRect(v.frame), v.hidden];
-    }
-    NSMutableArray<UILabel *> *labels=[NSMutableArray array];
-    CTGCollectLabels((UINavigationBar *)bar,(UINavigationBar *)bar,labels);
-    NSUInteger n=0;
-    for (UILabel *candidate in labels) {
-        CGRect f=[candidate convertRect:candidate.bounds toView:bar];
-        [report appendFormat:@"label%lu frame=%@ len=%lu class=%@\\n",(unsigned long)n++,NSStringFromCGRect(f),(unsigned long)candidate.text.length,NSStringFromClass(candidate.class)];
-    }
-    UIView *original=objc_getAssociatedObject(vc,CTGOriginalTitleViewKey);
-    [report appendFormat:@"nativeSourcePresent=%d accessoryPresent=%d accessoryTextLen=%lu titleTextLen=%lu\n",original!=nil,self.hasNativeAccessory,(unsigned long)self.memberLabel.text.length,(unsigned long)self.titleLabel.text.length];
-    [report appendFormat:@"originalTitleView=%@ frame=%@ itemTitleLen=%lu\\n",NSStringFromClass(original.class),NSStringFromCGRect(original.frame),(unsigned long)vc.navigationItem.title.length];
-    if (original) {
-        NSMutableArray<UIView *> *originalTree=[NSMutableArray arrayWithObject:original];
-        for (NSUInteger i=0;i<originalTree.count && i<100;i++) {
-            UIView *v=originalTree[i];
-            NSUInteger len=[v isKindOfClass:UILabel.class] ? ((UILabel *)v).text.length : 0;
-            [report appendFormat:@"originalView%lu class=%@ frame=%@ hidden=%d textLen=%lu children=%lu\\n",(unsigned long)i,NSStringFromClass(v.class),NSStringFromCGRect(v.frame),v.hidden,(unsigned long)len,(unsigned long)v.subviews.count];
-            [originalTree addObjectsFromArray:v.subviews];
-        }
-    }
-    NSMutableArray<UIView *> *tree=[NSMutableArray arrayWithObject:bar];
-    for (NSUInteger i=0;i<tree.count && i<180;i++) {
-        UIView *v=tree[i];
-        CGRect f=[v convertRect:v.bounds toView:bar];
-        NSUInteger len=0;
-        if ([v isKindOfClass:UILabel.class]) len=((UILabel *)v).text.length;
-        BOOL hasImage=([v isKindOfClass:UIImageView.class] && ((UIImageView *)v).image!=nil);
-        [report appendFormat:@"barView%lu class=%@ frame=%@ hidden=%d alpha=%.2f textLen=%lu hasImage=%d children=%lu\\n",(unsigned long)i,NSStringFromClass(v.class),NSStringFromCGRect(f),v.hidden,v.alpha,(unsigned long)len,hasImage,(unsigned long)v.subviews.count];
-        [tree addObjectsFromArray:v.subviews];
-    }
-    NSMutableArray<UIView *> *chatTree=[NSMutableArray arrayWithObject:vc.view];
-    for (NSUInteger i=0;i<chatTree.count && i<220;i++) {
-        UIView *v=chatTree[i];
-        NSUInteger len=[v isKindOfClass:UILabel.class]?((UILabel *)v).text.length:0;
-        BOOL hasImage=([v isKindOfClass:UIImageView.class] && ((UIImageView *)v).image!=nil);
-        [report appendFormat:@"chatView%lu class=%@ frame=%@ hidden=%d alpha=%.2f textLen=%lu hasImage=%d children=%lu\\n",(unsigned long)i,NSStringFromClass(v.class),NSStringFromCGRect([v convertRect:v.bounds toView:vc.view]),v.hidden,v.alpha,(unsigned long)len,hasImage,(unsigned long)v.subviews.count];
-        [chatTree addObjectsFromArray:v.subviews];
-    }
-    UIPasteboard.generalPasteboard.string = report;
-    UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    [feedback impactOccurred];
-}
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         self.backgroundColor = UIColor.clearColor;
@@ -225,11 +173,6 @@ static void CTGCollectLabels(UIView *root, UINavigationBar *bar, NSMutableArray<
         _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
         _titleLabel.userInteractionEnabled = NO;
         [_contentRow addSubview:_titleLabel];
-#if CTG_DIAGNOSTIC_MODE
-        UILongPressGestureRecognizer *diag = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(ctg_copyDiagnostic:)];
-        diag.minimumPressDuration = 1.0;
-        [self addGestureRecognizer:diag];
-#endif
     }
     return self;
 }
@@ -345,6 +288,10 @@ static BOOL CTGIsChat(UIViewController *vc) {
     NSString *n = NSStringFromClass(vc.class).lowercaseString;
     return [n containsString:@"basemsgcontent"] || [n containsString:@"chat"] || [n containsString:@"msgcontent"] || [n containsString:@"session"];
 }
+static BOOL CTGIsHome(UIViewController *vc) {
+    NSString *n = NSStringFromClass(vc.class).lowercaseString;
+    return [n isEqualToString:@"newmainframeviewcontroller"] || [n isEqualToString:@"mainframeviewcontroller"] || [n containsString:@"mainframe"];
+}
 static void CTGCollectLabels(UIView *root, UINavigationBar *bar, NSMutableArray<UILabel *> *out) {
     for (UIView *v in root.subviews) {
         if ([v isKindOfClass:UILabel.class]) {
@@ -371,13 +318,6 @@ static UILabel *CTGFindNavLabel(UINavigationBar *bar) {
     }
     return best;
 }
-static void CTGLog(UIViewController *vc, CTGTitleHeader *h, UINavigationItem *item) {
-#if CTG_DIAGNOSTIC_MODE
-    UINavigationBar *bar=vc.navigationController.navigationBar;
-    CGRect inBar=[h convertRect:h.bounds toView:bar];
-    NSLog(@"[ChatTitleGlass][diag] vc=%@ bar=%@ barBounds=%@ itemTitleView=%@ frame=%@ header=%@ barFrame=%@ intrinsic=%@ fitting=%@ label=%@ textLen=%lu global=%d chat=%d",NSStringFromClass(vc.class),NSStringFromClass(bar.class),NSStringFromCGRect(bar.bounds),NSStringFromClass(item.titleView.class),NSStringFromCGRect(item.titleView.frame),NSStringFromCGRect(h.frame),NSStringFromCGRect(inBar),NSStringFromCGSize(h.intrinsicContentSize),NSStringFromCGSize([h sizeThatFits:CGSizeMake(h.maximumWidth,44)]),NSStringFromCGRect(h.titleLabel.frame),(unsigned long)h.titleLabel.text.length,CTGGlobalEnabled(),CTGChatEnabled());
-#endif
-}
 static void CTGRestore(UIViewController *vc) {
     UINavigationItem *item=vc.navigationItem;
     UIView *orig=objc_getAssociatedObject(vc,CTGOriginalTitleViewKey);
@@ -386,10 +326,14 @@ static void CTGRestore(UIViewController *vc) {
     if (title && !item.titleView) item.title=title;
     objc_setAssociatedObject(vc,CTGHeaderKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
+static BOOL CTGSupportsIOS26(void) {
+    return NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26;
+}
 static void CTGApply(UIViewController *vc) {
     if (!vc.isViewLoaded || !vc.view.window || !vc.navigationController) return;
+    if (!CTGSupportsIOS26()) { CTGRestore(vc); return; }
     BOOL global=CTGGlobalEnabled(), chat=CTGIsChat(vc);
-    BOOL enabled = chat ? CTGChatEnabled() : global;
+    BOOL enabled = chat ? CTGChatEnabled() : (global && !CTGIsHome(vc));
     if (!enabled) { CTGRestore(vc); return; }
     UINavigationItem *item=vc.navigationItem;
     CTGTitleHeader *header=objc_getAssociatedObject(vc,CTGHeaderKey);
@@ -425,8 +369,7 @@ static void CTGApply(UIViewController *vc) {
         NSString *text=item.title.length ? item.title : (native.text.length ? native.text : (originalTitleView.accessibilityLabel ?: @""));
         header=[[CTGTitleHeader alloc] initWithFrame:CGRectMake(0,0,96,44)];
         header.maximumWidth=MAX(96, CGRectGetWidth(vc.view.bounds)-132.0);
-        objc_setAssociatedObject(header, CTGControllerKey, vc, OBJC_ASSOCIATION_ASSIGN);
-        [header setTitle:text sourceLabel:native];
+            [header setTitle:text sourceLabel:native];
         if (originalTitleView && ![originalTitleView isKindOfClass:CTGTitleHeader.class]) {
             [header setNativeContentView:originalTitleView];
         }
@@ -461,7 +404,6 @@ static void CTGApply(UIViewController *vc) {
     // feedback loop was causing the repeated transition/overlap seen in logs.
     [header setNeedsLayout];
     [header layoutIfNeeded];
-    CTGLog(vc,header,item);
 }
 
 
@@ -570,11 +512,11 @@ static void TitleInstallAppear(id self, SEL cmd, BOOL animated) { IMP old = Orig
 - (void)viewDidLoad {
     [super viewDidLoad]; self.title = @"输入栏快捷操作"; self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleGrouped];
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    if ([d objectForKey:kInputEnabled] == nil) [d setBool:YES forKey:kInputEnabled];
-    if ([d objectForKey:kInputRight] == nil) [d setInteger:3 forKey:kInputRight];
-    if ([d objectForKey:kInputLeft] == nil) [d setInteger:6 forKey:kInputLeft];
-    if ([d objectForKey:kInputVibration] == nil) [d setInteger:2 forKey:kInputVibration];
-    if ([d objectForKey:kInputToast] == nil) [d setBool:YES forKey:kInputToast];
+    if ([d objectForKey:kInputEnabled] == nil) [d setBool:NO forKey:kInputEnabled];
+    if ([d objectForKey:kInputRight] == nil) [d setInteger:0 forKey:kInputRight];
+    if ([d objectForKey:kInputLeft] == nil) [d setInteger:0 forKey:kInputLeft];
+    if ([d objectForKey:kInputVibration] == nil) [d setInteger:0 forKey:kInputVibration];
+    if ([d objectForKey:kInputToast] == nil) [d setBool:NO forKey:kInputToast];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { (void)tableView; return 3; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { (void)tableView; return section == 0 ? 3 : 1; }
@@ -608,7 +550,7 @@ static void TitleInstallAppear(id self, SEL cmd, BOOL animated) { IMP old = Orig
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"WCPulseContentEnhance"] ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"WCPulseContentEnhance"];
     if (path.row == 0) { cell.textLabel.text = @"显示详细未读数量"; cell.detailTextLabel.text = @"999+ 显示真实未读条数"; UISwitch *toggle = [UISwitch new]; toggle.on = Enabled(); [toggle addTarget:self action:@selector(toggleUnread:) forControlEvents:UIControlEventValueChanged]; cell.accessoryView = toggle; }
     else if (path.row == 1) { cell.textLabel.text = @"输入栏快捷操作"; cell.detailTextLabel.text = @"左右滑动输入栏执行快捷动作"; cell.accessoryView = nil; cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator; }
-    else { BOOL global = path.row == 2; cell.textLabel.text = global ? @"全局标题胶囊" : @"聊天标题胶囊"; cell.detailTextLabel.text = @"即时生效；关闭后恢复原生标题"; UISwitch *toggle = [UISwitch new]; toggle.on = [NSUserDefaults.standardUserDefaults boolForKey:global ? kTitleGlobal : kTitleChat]; toggle.tag = global ? 0 : 1; [toggle addTarget:self action:@selector(toggleTitleCapsule:) forControlEvents:UIControlEventValueChanged]; cell.accessoryView = toggle; }
+    else { BOOL global = path.row == 2; cell.textLabel.text = global ? @"全局标题胶囊" : @"聊天标题胶囊"; cell.detailTextLabel.text = @"仅 iOS 26+ 系统生效"; UISwitch *toggle = [UISwitch new]; toggle.on = [NSUserDefaults.standardUserDefaults boolForKey:global ? kTitleGlobal : kTitleChat]; toggle.tag = global ? 0 : 1; [toggle addTarget:self action:@selector(toggleTitleCapsule:) forControlEvents:UIControlEventValueChanged]; cell.accessoryView = toggle; }
     return cell;
 }
 - (void)toggleUnread:(UISwitch *)sender { [NSUserDefaults.standardUserDefaults setBool:sender.isOn forKey:kUnread]; }
@@ -630,7 +572,25 @@ static void RegisterEntry(void) {
 }
 __attribute__((constructor)) static void WCPulseReplicaInit(void) {
     @autoreleasepool {
-        [NSUserDefaults.standardUserDefaults registerDefaults:@{kUnread:@NO, kInputEnabled:@YES, kInputRight:@3, kInputLeft:@6, kInputVibration:@2, kInputToast:@YES, kTitleGlobal:@NO, kTitleChat:@NO}];
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        [defaults registerDefaults:@{kUnread:@NO, kInputEnabled:@NO, kInputRight:@0, kInputLeft:@0, kInputVibration:@0, kInputToast:@NO, kTitleGlobal:@NO, kTitleChat:@NO}];
+        NSString *settingsVersionKey = @"wcpulser.settingsDefaults.v3";
+        if (![defaults boolForKey:settingsVersionKey]) {
+            // Only replace the previous automatic defaults. Preserve any
+            // options the user has already changed manually.
+            if ([defaults boolForKey:kInputEnabled] &&
+                [defaults integerForKey:kInputRight] == 3 &&
+                [defaults integerForKey:kInputLeft] == 6 &&
+                [defaults integerForKey:kInputVibration] == 2 &&
+                [defaults boolForKey:kInputToast]) {
+                [defaults setBool:NO forKey:kInputEnabled];
+                [defaults setInteger:0 forKey:kInputRight];
+                [defaults setInteger:0 forKey:kInputLeft];
+                [defaults setInteger:0 forKey:kInputVibration];
+                [defaults setBool:NO forKey:kInputToast];
+            }
+            [defaults setBool:YES forKey:settingsVersionKey];
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             InstallUnreadHooks(); RegisterEntry();
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ InstallUnreadHooks(); RegisterEntry(); });
