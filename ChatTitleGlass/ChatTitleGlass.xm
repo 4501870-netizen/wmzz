@@ -13,7 +13,7 @@ static BOOL CTGIsChatController(UIViewController *vc) {
 }
 
 static BOOL CTGPref(NSString *key) {
-    id value = CFPreferencesCopyAppValue((__bridge CFStringRef)key, CFSTR("com.wechat.liquidglass"));
+    id value = (__bridge_transfer id)CFPreferencesCopyAppValue((__bridge CFStringRef)key, CFSTR("com.wechat.liquidglass"));
     if (!value) value = [[NSUserDefaults standardUserDefaults] objectForKey:key];
     return [value respondsToSelector:@selector(boolValue)] ? [value boolValue] : NO;
 }
