@@ -10,6 +10,9 @@ static const void *CTGOriginalTitleViewKey = &CTGOriginalTitleViewKey;
 static const void *CTGHeaderKey = &CTGHeaderKey;
 static const NSInteger CTGGlassTag = 0x43544732;
 
+static BOOL CTGGlobalEnabled(void);
+static BOOL CTGChatEnabled(void);
+
 // WCG-style dedicated title control: effect-backed capsule + native-styled text.
 @interface CTGTitleHeader : UIControl
 @property(nonatomic,strong) UIVisualEffectView *capsuleView;
@@ -22,6 +25,19 @@ static const NSInteger CTGGlassTag = 0x43544732;
 @end
 
 @implementation CTGTitleHeader
+- (void)ctg_copyDiagnostic:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+    UIViewController *vc = objc_getAssociatedObject(self, CTGControllerKey);
+    UINavigationItem *item = vc.navigationItem;
+    UIView *bar = vc.navigationController.navigationBar;
+    NSMutableString *report = [NSMutableString stringWithFormat:@"[ChatTitleGlass diag]\\ncontroller=%@\\nnavBar=%@ bounds=%@\\ntitleView=%@ frame=%@\\nheader frame=%@ size=%@ maxW=%.1f\\nlabel frame=%@ textLen=%lu\\nglobal=%d chat=%d\\n", NSStringFromClass(vc.class), NSStringFromClass(bar.class), NSStringFromCGRect(bar.bounds), NSStringFromClass(item.titleView.class), NSStringFromCGRect(item.titleView.frame), NSStringFromCGRect(self.frame), NSStringFromCGSize([self intrinsicContentSize]), self.maximumWidth, NSStringFromCGRect(self.titleLabel.frame), (unsigned long)self.titleLabel.text.length, CTGGlobalEnabled(), CTGChatEnabled()];
+    for (UIView *v in bar.subviews) {
+        [report appendFormat:@"barChild=%@ frame=%@ hidden=%d\\n", NSStringFromClass(v.class), NSStringFromCGRect(v.frame), v.hidden];
+    }
+    UIPasteboard.generalPasteboard.string = report;
+    UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    [feedback impactOccurred];
+}
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         self.backgroundColor = UIColor.clearColor;
@@ -49,6 +65,11 @@ static const NSInteger CTGGlassTag = 0x43544732;
         _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
         _titleLabel.userInteractionEnabled = NO;
         [_contentRow addSubview:_titleLabel];
+#if CTG_DIAGNOSTIC_MODE
+        UILongPressGestureRecognizer *diag = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(ctg_copyDiagnostic:)];
+        diag.minimumPressDuration = 1.0;
+        [self addGestureRecognizer:diag];
+#endif
     }
     return self;
 }
@@ -156,6 +177,7 @@ static void CTGApply(UIViewController *vc) {
         NSString *text=item.titleView.accessibilityLabel ?: item.title ?: native.text ?: @"";
         header=[[CTGTitleHeader alloc] initWithFrame:CGRectMake(0,0,96,44)];
         header.maximumWidth=MAX(96, CGRectGetWidth(vc.view.bounds)-132.0);
+        objc_setAssociatedObject(header, CTGControllerKey, vc, OBJC_ASSOCIATION_ASSIGN);
         [header setTitle:text sourceLabel:native];
         objc_setAssociatedObject(vc,CTGHeaderKey,header,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     } else {
