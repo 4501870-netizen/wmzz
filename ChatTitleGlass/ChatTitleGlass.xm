@@ -153,7 +153,9 @@ static UILabel *CTGFindNavLabel(UINavigationBar *bar) {
 }
 static void CTGLog(UIViewController *vc, CTGTitleHeader *h, UINavigationItem *item) {
 #if CTG_DIAGNOSTIC_MODE
-    NSLog(@"[ChatTitleGlass][diag] vc=%@ titleView=%@ frame=(%.1f,%.1f,%.1f,%.1f) titleLen=%lu global=%d chat=%d", NSStringFromClass(vc.class), NSStringFromClass(item.titleView.class), item.titleView.frame.origin.x,item.titleView.frame.origin.y,item.titleView.frame.size.width,item.titleView.frame.size.height,(unsigned long)h.titleLabel.text.length,CTGGlobalEnabled(),CTGChatEnabled());
+    UINavigationBar *bar=vc.navigationController.navigationBar;
+    CGRect inBar=[h convertRect:h.bounds toView:bar];
+    NSLog(@"[ChatTitleGlass][diag] vc=%@ bar=%@ barBounds=%@ itemTitleView=%@ frame=%@ header=%@ barFrame=%@ intrinsic=%@ fitting=%@ label=%@ textLen=%lu global=%d chat=%d",NSStringFromClass(vc.class),NSStringFromClass(bar.class),NSStringFromCGRect(bar.bounds),NSStringFromClass(item.titleView.class),NSStringFromCGRect(item.titleView.frame),NSStringFromCGRect(h.frame),NSStringFromCGRect(inBar),NSStringFromCGSize(h.intrinsicContentSize),NSStringFromCGSize([h sizeThatFits:CGSizeMake(h.maximumWidth,44)]),NSStringFromCGRect(h.titleLabel.frame),(unsigned long)h.titleLabel.text.length,CTGGlobalEnabled(),CTGChatEnabled());
 #endif
 }
 static void CTGRestore(UIViewController *vc) {
@@ -186,12 +188,17 @@ static void CTGApply(UIViewController *vc) {
     }
     header.maximumWidth=MAX(96,CGRectGetWidth(vc.view.bounds)-132.0);
     [header invalidateIntrinsicContentSize];
+    CGSize wanted=[header sizeThatFits:CGSizeMake(header.maximumWidth, 44.0)];
+    // UINavigationBar may keep the size supplied at first assignment; update
+    // the titleView's explicit bounds before and after its own bar layout.
+    CGRect targetFrame=CGRectMake(0, 0, ceil(wanted.width), 44.0);
+    if (!CGRectEqualToRect(header.frame,targetFrame)) header.frame=targetFrame;
     if (item.titleView != header) item.titleView=header;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (vc.navigationController.topViewController != vc || item.titleView != header) return;
-        [header setNeedsLayout]; [header layoutIfNeeded];
-        CTGLog(vc,header,item);
-    });
+    // Do not schedule another bar layout from viewDidLayoutSubviews: that
+    // feedback loop was causing the repeated transition/overlap seen in logs.
+    [header setNeedsLayout];
+    [header layoutIfNeeded];
+    CTGLog(vc,header,item);
 }
 %hook UIViewController
 - (void)viewDidLayoutSubviews { %orig; CTGApply(self); }
