@@ -106,6 +106,7 @@ static void ItemDataUpdate(id self, SEL cmd, __unsafe_unretained id data) {
 static void TitleInstallLayout(id self, SEL cmd);
 static void TitleInstallAppear(id self, SEL cmd, BOOL animated);
 static void InputInstallLayout(id self, SEL cmd);
+static void NativePinnedNavLayout(id self, SEL cmd);
 static void InstallInputForController(id self);
 static void HookControllerOverrides(void) {
     int count = objc_getClassList(NULL, 0);
@@ -133,6 +134,7 @@ static void InstallUnreadHooks(void) {
     Hook(WCClass(@"UIViewController"), @selector(viewWillAppear:), (IMP)TitleInstallAppear, "v@:B");
     Hook(WCClass(@"UIViewController"), @selector(viewDidAppear:), (IMP)TitleInstallAppear, "v@:B");
     HookControllerOverrides();
+    Hook(WCClass(@"MMNewMsgContentNavBar"), @selector(layoutSubviews), (IMP)NativePinnedNavLayout, "v@:");
     Class cls = WCClass(@"MainFrameItemView");
     Hook(cls, NSSelectorFromString(@"updateMessageLabel"), (IMP)ItemMessageUpdate, "v@:");
     Hook(cls, NSSelectorFromString(@"updateWithCellData:"), (IMP)ItemDataUpdate, "v24@0:8@16");
@@ -152,6 +154,7 @@ static const void *CTGOriginalTitleKey = &CTGOriginalTitleKey;
 static const void *CTGOriginalTitleViewKey = &CTGOriginalTitleViewKey;
 static const void *CTGHeaderKey = &CTGHeaderKey;
 static const void *CTGApplyingKey = &CTGApplyingKey;
+static const NSInteger CTGNativePinnedGlassTag = 0x43544737;
 static const NSInteger CTGGlassTag = 0x43544732;
 
 static BOOL CTGGlobalEnabled(void);
@@ -578,6 +581,52 @@ static void InstallInputQuickActions(UIViewController *vc) {
 }
 static void InstallInputForController(id self) { InstallInputQuickActions((UIViewController *)self); }
 
+static BOOL CTGNativePinnedGlassSupported(void) {
+    return NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26;
+}
+static void CTGApplyNativePinnedBar(UIView *nav) {
+    if (!CTGNativePinnedGlassSupported() || ![NSStringFromClass(nav.class) isEqualToString:@"MMNewMsgContentNavBar"]) return;
+    CGFloat navWidth = CGRectGetWidth(nav.bounds);
+    if (navWidth < 250.0) return;
+    // This search is deliberately scoped to WeChat's exact top-message nav
+    // class. It targets only the full-width, 44-pt native pin button evidenced
+    // in the supplied runtime hierarchy, never ordinary message cells.
+    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:nav];
+    for (NSUInteger i=0; i<queue.count && i<80; i++) {
+        UIView *parent = queue[i];
+        for (UIView *candidate in parent.subviews) {
+            if ([candidate isKindOfClass:UIButton.class]) {
+                CGRect f = [candidate convertRect:candidate.bounds toView:nav];
+                CGFloat h = CGRectGetHeight(f), w = CGRectGetWidth(f), x = CGRectGetMinX(f), y = CGRectGetMinY(f);
+                BOOL nativePinCard = w >= navWidth * 0.88 && h >= 38.0 && h <= 52.0 &&
+                    x >= 0.0 && x <= 24.0 && y >= 90.0 && y <= 145.0;
+                if (nativePinCard && ![candidate viewWithTag:CTGNativePinnedGlassTag]) {
+                    id effect = nil;
+                    Class glassClass = NSClassFromString(@"UIGlassEffect");
+                    if (glassClass) { effect = [[glassClass alloc] init]; @try { [effect setValue:@0 forKey:@"style"]; } @catch (__unused NSException *e) {} }
+                    if (![effect isKindOfClass:UIVisualEffect.class]) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
+                    UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:effect];
+                    glass.tag = CTGNativePinnedGlassTag;
+                    glass.userInteractionEnabled = NO;
+                    glass.frame = candidate.bounds;
+                    glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+                    glass.layer.cornerRadius = h * 0.5;
+                    glass.clipsToBounds = YES;
+                    glass.layer.borderWidth = 0.6;
+                    glass.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.34].CGColor;
+                    candidate.backgroundColor = UIColor.clearColor;
+                    [candidate insertSubview:glass atIndex:0];
+                }
+            }
+            if (queue.count < 80) [queue addObject:candidate];
+        }
+    }
+}
+static void NativePinnedNavLayout(id self, SEL cmd) {
+    IMP old = Original(self, cmd);
+    if (old) ((void (*)(id, SEL))old)(self, cmd);
+    CTGApplyNativePinnedBar((UIView *)self);
+}
 static void InputInstallLayout(id self, SEL cmd) {
     if (!WCPulseEnterHook(self, cmd)) return;
     @try {
