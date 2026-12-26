@@ -588,15 +588,18 @@ static void StylePinnedRow(UIView *row) {
         CGRect b=plate.bounds;
         if (CGRectGetWidth(b)<row.bounds.size.width*0.85 || CGRectGetHeight(b)<36 || CGRectGetHeight(b)>56) continue;
         if (objc_getAssociatedObject(plate,WCPinGlassKey)) return;
+        CGFloat capsuleRadius = CGRectGetHeight(b) * 0.5;
         plate.backgroundColor=UIColor.clearColor;
         plate.layer.backgroundColor=UIColor.clearColor.CGColor;
+        plate.layer.cornerRadius=capsuleRadius;
+        plate.layer.masksToBounds=YES;
         id effect=nil; Class glassClass=NSClassFromString(@"UIGlassEffect");
         if (glassClass) { effect=[[glassClass alloc] init]; @try { [effect setValue:@0 forKey:@"style"]; } @catch (__unused NSException *e) {} }
         if (![effect isKindOfClass:UIVisualEffect.class]) effect=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
         UIVisualEffectView *glass=[[UIVisualEffectView alloc] initWithEffect:effect];
         glass.userInteractionEnabled=NO; glass.frame=plate.bounds;
         glass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-        glass.layer.cornerRadius=8.0; glass.clipsToBounds=YES; glass.layer.borderWidth=0.6;
+        glass.layer.cornerRadius=capsuleRadius; glass.clipsToBounds=YES; glass.layer.borderWidth=0.6;
         glass.layer.borderColor=[UIColor colorWithWhite:1 alpha:0.30].CGColor;
         [plate insertSubview:glass atIndex:0];
         objc_setAssociatedObject(plate,WCPinGlassKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
