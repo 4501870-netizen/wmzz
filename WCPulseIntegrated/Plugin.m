@@ -491,11 +491,6 @@ static void SetInputText(UIView *input, NSString *text) {
     SEL sel = NSSelectorFromString(@"setText:");
     if ([input respondsToSelector:sel]) @try { ((void (*)(id,SEL,id))objc_msgSend)(input,sel,text); } @catch (__unused NSException *e) {}
 }
-static UIViewController *NearestController(id object) {
-    UIResponder *responder = [object isKindOfClass:UIResponder.class] ? object : nil;
-    while (responder) { if ([responder isKindOfClass:UIViewController.class]) return (UIViewController *)responder; responder = responder.nextResponder; }
-    return nil;
-}
 static void InputToast(UIViewController *vc, NSString *text) {
     if (!vc || ![NSUserDefaults.standardUserDefaults boolForKey:kInputToast]) return;
     UILabel *label = [[UILabel alloc] initWithFrame:CGRectZero]; label.text = text; label.textColor = UIColor.whiteColor; label.backgroundColor = [UIColor colorWithWhite:0 alpha:.72]; label.textAlignment = NSTextAlignmentCenter; label.font = [UIFont systemFontOfSize:14]; label.layer.cornerRadius = 8; label.layer.masksToBounds = YES; [label sizeToFit]; label.frame = CGRectInset(label.frame,-18,-10); label.center = CGPointMake(CGRectGetMidX(vc.view.bounds), CGRectGetHeight(vc.view.bounds)*.72); [vc.view addSubview:label]; dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2*NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [label removeFromSuperview]; });
