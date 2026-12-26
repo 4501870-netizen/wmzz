@@ -584,6 +584,22 @@ static const void *WCPinGlassKey = &WCPinGlassKey;
 static void StylePinnedRow(UIView *row) {
     if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion < 26 ||
         ![NSStringFromClass(row.class) isEqualToString:@"MMMsgCommonTipsView"]) return;
+    UIView *holder = row.superview;
+    CGRect rowFrame = row.frame;
+    for (UIView *sibling in holder.subviews) {
+        if (sibling == row || ![sibling isKindOfClass:UIView.class] || sibling.subviews.count != 0) continue;
+        CGRect f = sibling.frame;
+        BOOL protrudingBacking = CGRectGetMinY(f) >= CGRectGetMaxY(rowFrame)-7.0 &&
+            CGRectGetMinY(f) <= CGRectGetMaxY(rowFrame)+3.0 &&
+            CGRectGetHeight(f) >= 8.0 && CGRectGetHeight(f) <= 16.0 &&
+            CGRectGetWidth(f) >= CGRectGetWidth(rowFrame)*0.82 &&
+            CGRectGetMinX(f) >= 8.0 && CGRectGetMinX(f) <= 24.0;
+        if (protrudingBacking) {
+            sibling.backgroundColor = UIColor.clearColor;
+            sibling.layer.backgroundColor = UIColor.clearColor.CGColor;
+            sibling.hidden = YES;
+        }
+    }
     for (UIView *plate in row.subviews) {
         CGRect b=plate.bounds;
         if (CGRectGetWidth(b)<row.bounds.size.width*0.85 || CGRectGetHeight(b)<36 || CGRectGetHeight(b)>56) continue;
@@ -591,8 +607,6 @@ static void StylePinnedRow(UIView *row) {
         CGFloat capsuleRadius = CGRectGetHeight(b) * 0.5;
         plate.backgroundColor=UIColor.clearColor;
         plate.layer.backgroundColor=UIColor.clearColor.CGColor;
-        plate.layer.cornerRadius=capsuleRadius;
-        plate.layer.masksToBounds=YES;
         plate.layer.cornerRadius=capsuleRadius;
         plate.layer.masksToBounds=YES;
         UIVisualEffectView *glass=[[UIVisualEffectView alloc] initWithEffect:CTGSystemGlassEffect()];
