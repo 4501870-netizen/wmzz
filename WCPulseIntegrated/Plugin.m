@@ -592,33 +592,54 @@ static void CTGApplyNativePinnedBar(UIView *nav) {
     // class. It targets only the full-width, 44-pt native pin button evidenced
     // in the supplied runtime hierarchy, never ordinary message cells.
     NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:nav];
-    for (NSUInteger i=0; i<queue.count && i<80; i++) {
+    UIView *pinBackdrop = nil;
+    // Native WeChat pin-bar backdrop: apply glass to the actual background
+    // view so both collapsed and expanded/multiple pinned rows share one clean
+    // material, instead of leaving the old white/gray backing visible.
+    for (NSUInteger i=0; i<queue.count && i<100; i++) {
         UIView *parent = queue[i];
         for (UIView *candidate in parent.subviews) {
-            if ([candidate isKindOfClass:UIButton.class]) {
-                CGRect f = [candidate convertRect:candidate.bounds toView:nav];
-                CGFloat h = CGRectGetHeight(f), w = CGRectGetWidth(f), x = CGRectGetMinX(f), y = CGRectGetMinY(f);
-                BOOL nativePinCard = w >= navWidth * 0.88 && h >= 38.0 && h <= 52.0 &&
-                    x >= 0.0 && x <= 24.0 && y >= 90.0 && y <= 145.0;
-                if (nativePinCard && ![candidate viewWithTag:CTGNativePinnedGlassTag]) {
-                    id effect = nil;
-                    Class glassClass = NSClassFromString(@"UIGlassEffect");
-                    if (glassClass) { effect = [[glassClass alloc] init]; @try { [effect setValue:@0 forKey:@"style"]; } @catch (__unused NSException *e) {} }
-                    if (![effect isKindOfClass:UIVisualEffect.class]) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
-                    UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:effect];
-                    glass.tag = CTGNativePinnedGlassTag;
-                    glass.userInteractionEnabled = NO;
-                    glass.frame = candidate.bounds;
-                    glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-                    glass.layer.cornerRadius = h * 0.5;
-                    glass.clipsToBounds = YES;
-                    glass.layer.borderWidth = 0.6;
-                    glass.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.34].CGColor;
-                    candidate.backgroundColor = UIColor.clearColor;
-                    [candidate insertSubview:glass atIndex:0];
-                }
-            }
-            if (queue.count < 80) [queue addObject:candidate];
+            if ([NSStringFromClass(candidate.class) isEqualToString:@"MMMsgTipsTopBackdropView"]) pinBackdrop = candidate;
+            if (queue.count < 100) [queue addObject:candidate];
+        }
+    }
+    if (pinBackdrop && ![pinBackdrop viewWithTag:CTGNativePinnedGlassTag]) {
+        pinBackdrop.backgroundColor = UIColor.clearColor;
+        pinBackdrop.layer.backgroundColor = UIColor.clearColor.CGColor;
+        pinBackdrop.clipsToBounds = YES;
+        id effect = nil;
+        Class glassClass = NSClassFromString(@"UIGlassEffect");
+        if (glassClass) { effect = [[glassClass alloc] init]; @try { [effect setValue:@0 forKey:@"style"]; } @catch (__unused NSException *e) {} }
+        if (![effect isKindOfClass:UIVisualEffect.class]) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
+        UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:effect];
+        glass.tag = CTGNativePinnedGlassTag; glass.userInteractionEnabled = NO;
+        glass.frame = pinBackdrop.bounds;
+        glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        glass.layer.cornerRadius = 28.0; glass.clipsToBounds = YES;
+        glass.layer.borderWidth = 0.7;
+        glass.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.40].CGColor;
+        [pinBackdrop insertSubview:glass atIndex:0];
+    }
+    // Give each native pin row its own capsule, including all rows shown after
+    // expanding the pin list. Scope by the exact native nav hierarchy + card
+    // dimensions; never scan the message transcript.
+    if (pinBackdrop) for (UIView *parent in queue) {
+        for (UIView *candidate in parent.subviews) {
+            if (![candidate isKindOfClass:UIButton.class] || [candidate viewWithTag:CTGNativePinnedGlassTag]) continue;
+            CGRect f = [candidate convertRect:candidate.bounds toView:nav];
+            CGFloat h=CGRectGetHeight(f), w=CGRectGetWidth(f), x=CGRectGetMinX(f), y=CGRectGetMinY(f);
+            BOOL insideBackdrop = CGRectIntersectsRect(f, [pinBackdrop convertRect:pinBackdrop.bounds toView:nav]);
+            BOOL nativePinRow = insideBackdrop && w >= navWidth*0.82 && h >= 38.0 && h <= 60.0 && x >= 0.0 && x < navWidth*0.12;
+            if (!nativePinRow) continue;
+            id effect = nil; Class glassClass = NSClassFromString(@"UIGlassEffect");
+            if (glassClass) { effect=[[glassClass alloc] init]; @try { [effect setValue:@0 forKey:@"style"]; } @catch (__unused NSException *e) {} }
+            if (![effect isKindOfClass:UIVisualEffect.class]) effect=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
+            UIVisualEffectView *glass=[[UIVisualEffectView alloc] initWithEffect:effect];
+            glass.tag=CTGNativePinnedGlassTag; glass.userInteractionEnabled=NO; glass.frame=candidate.bounds;
+            glass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+            glass.layer.cornerRadius=h*0.5; glass.clipsToBounds=YES; glass.layer.borderWidth=0.6;
+            glass.layer.borderColor=[UIColor colorWithWhite:1 alpha:0.36].CGColor;
+            candidate.backgroundColor=UIColor.clearColor; [candidate insertSubview:glass atIndex:0];
         }
     }
 }
