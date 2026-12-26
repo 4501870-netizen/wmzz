@@ -103,11 +103,16 @@ static void ItemDataUpdate(id self, SEL cmd, __unsafe_unretained id data) {
     if (old) ((void (*)(id, SEL, id))old)(self, cmd, data);
     ApplyDetailedUnread(self);
 }
-static void InputInstallLayout(id self, SEL cmd);
 static void TitleInstallLayout(id self, SEL cmd);
+static void TitleInstallAppear(id self, SEL cmd, BOOL animated);
+static void InstallInputForController(id self);
 static void InstallUnreadHooks(void) {
     if (!gOriginals) gOriginals = [NSMutableDictionary dictionary];
-    Hook(WCClass(@"NewMainFrameViewController"), @selector(viewDidLayoutSubviews), (IMP)TitleInstallLayout, "v@:");
+    // Hook UIViewController once so global capsules cover every page; avoid
+    // duplicate subclass hooks that could shadow UIKit's original IMP.
+    Hook(WCClass(@"UIViewController"), @selector(viewDidLayoutSubviews), (IMP)TitleInstallLayout, "v@:");
+    Hook(WCClass(@"UIViewController"), @selector(viewWillAppear:), (IMP)TitleInstallAppear, "v@:B");
+    Hook(WCClass(@"UIViewController"), @selector(viewDidAppear:), (IMP)TitleInstallAppear, "v@:B");
     Class cls = WCClass(@"MainFrameItemView");
     Hook(cls, NSSelectorFromString(@"updateMessageLabel"), (IMP)ItemMessageUpdate, "v@:");
     Hook(cls, NSSelectorFromString(@"updateWithCellData:"), (IMP)ItemDataUpdate, "v24@0:8@16");
