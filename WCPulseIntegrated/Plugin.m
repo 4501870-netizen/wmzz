@@ -627,7 +627,7 @@ static void CTGApplyNativePinnedBar(UIView *nav) {
         for (UIView *candidate in parent.subviews) {
             if (![candidate isKindOfClass:UIButton.class] || [candidate viewWithTag:CTGNativePinnedGlassTag]) continue;
             CGRect f = [candidate convertRect:candidate.bounds toView:nav];
-            CGFloat h=CGRectGetHeight(f), w=CGRectGetWidth(f), x=CGRectGetMinX(f), y=CGRectGetMinY(f);
+            CGFloat h=CGRectGetHeight(f), w=CGRectGetWidth(f), x=CGRectGetMinX(f);
             BOOL insideBackdrop = CGRectIntersectsRect(f, [pinBackdrop convertRect:pinBackdrop.bounds toView:nav]);
             BOOL nativePinRow = insideBackdrop && w >= navWidth*0.82 && h >= 38.0 && h <= 60.0 && x >= 0.0 && x < navWidth*0.12;
             if (!nativePinRow) continue;
