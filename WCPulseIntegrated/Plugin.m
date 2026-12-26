@@ -580,21 +580,6 @@ static void InstallInputQuickActions(UIViewController *vc) {
 }
 static void InstallInputForController(id self) { InstallInputQuickActions((UIViewController *)self); }
 
-// Temporary diagnostics only. No chat text, image pixels, or message models.
-static NSString *WCPinColor(UIColor *color, UITraitCollection *traits) {
-    if (!color) return @"nil";
-    UIColor *resolved = [color resolvedColorWithTraitCollection:traits];
-    CGFloat r=0,g=0,b=0,a=0;
-    if ([resolved getRed:&r green:&g blue:&b alpha:&a]) return [NSString stringWithFormat:@"%.3f,%.3f,%.3f,%.3f",r,g,b,a];
-    return @"non-RGB";
-}
-static void WCPinLayers(CALayer *layer, NSMutableString *out, NSUInteger depth) {
-    if (depth>2) return;
-    UIColor *color=layer.backgroundColor ? [UIColor colorWithCGColor:layer.backgroundColor] : nil;
-    [out appendFormat:@" layer depth=%lu class=%@ frame=%@ bg=%@ opaque=%d hidden=%d opacity=%.2f radius=%.2f masks=%d contentsClass=%@ delegateClass=%@\n",(unsigned long)depth,NSStringFromClass(layer.class),NSStringFromCGRect(layer.frame),WCPinColor(color,UITraitCollection.currentTraitCollection),layer.opaque,layer.hidden,layer.opacity,layer.cornerRadius,layer.masksToBounds,layer.contents ? NSStringFromClass([layer.contents class]) : @"nil",layer.delegate ? NSStringFromClass([layer.delegate class]) : @"nil"];
-    NSUInteger count=0;
-    for (CALayer *sub in layer.sublayers) { if (++count>30) break; WCPinLayers(sub,out,depth+1); }
-}
 static const void *WCPinGlassKey = &WCPinGlassKey;
 static void StylePinnedRow(UIView *row) {
     if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion < 26 ||
