@@ -154,7 +154,6 @@ static const void *CTGOriginalTitleKey = &CTGOriginalTitleKey;
 static const void *CTGOriginalTitleViewKey = &CTGOriginalTitleViewKey;
 static const void *CTGHeaderKey = &CTGHeaderKey;
 static const void *CTGApplyingKey = &CTGApplyingKey;
-static const NSInteger CTGNativePinnedGlassTag = 0x43544737;
 static const NSInteger CTGGlassTag = 0x43544732;
 
 static BOOL CTGGlobalEnabled(void);
@@ -581,73 +580,86 @@ static void InstallInputQuickActions(UIViewController *vc) {
 }
 static void InstallInputForController(id self) { InstallInputQuickActions((UIViewController *)self); }
 
-static BOOL CTGNativePinnedGlassSupported(void) {
-    return NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26;
+// Temporary diagnostics only. No chat text, image pixels, or message models.
+static NSString *WCPinColor(UIColor *color, UITraitCollection *traits) {
+    if (!color) return @"nil";
+    UIColor *resolved = [color resolvedColorWithTraitCollection:traits];
+    CGFloat r=0,g=0,b=0,a=0;
+    if ([resolved getRed:&r green:&g blue:&b alpha:&a]) return [NSString stringWithFormat:@"%.3f,%.3f,%.3f,%.3f",r,g,b,a];
+    return @"non-RGB";
 }
-static void CTGApplyNativePinnedBar(UIView *nav) {
-    if (!CTGNativePinnedGlassSupported() || ![NSStringFromClass(nav.class) isEqualToString:@"MMNewMsgContentNavBar"]) return;
-    CGFloat navWidth = CGRectGetWidth(nav.bounds);
-    if (navWidth < 250.0) return;
-    // This search is deliberately scoped to WeChat's exact top-message nav
-    // class. It targets only the full-width, 44-pt native pin button evidenced
-    // in the supplied runtime hierarchy, never ordinary message cells.
-    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:nav];
-    UIView *pinBackdrop = nil;
-    // Native WeChat pin-bar backdrop: apply glass to the actual background
-    // view so both collapsed and expanded/multiple pinned rows share one clean
-    // material, instead of leaving the old white/gray backing visible.
-    for (NSUInteger i=0; i<queue.count && i<100; i++) {
-        UIView *parent = queue[i];
-        for (UIView *candidate in parent.subviews) {
-            if ([NSStringFromClass(candidate.class) isEqualToString:@"MMMsgTipsTopBackdropView"]) pinBackdrop = candidate;
-            if (queue.count < 100) [queue addObject:candidate];
+static void WCPinLayers(CALayer *layer, NSMutableString *out, NSUInteger depth) {
+    if (depth>2) return;
+    UIColor *color=layer.backgroundColor ? [UIColor colorWithCGColor:layer.backgroundColor] : nil;
+    [out appendFormat:@" layer depth=%lu class=%@ frame=%@ bg=%@ opaque=%d hidden=%d opacity=%.2f radius=%.2f masks=%d contentsClass=%@ delegateClass=%@\n",(unsigned long)depth,NSStringFromClass(layer.class),NSStringFromCGRect(layer.frame),WCPinColor(color,UITraitCollection.currentTraitCollection),layer.opaque,layer.hidden,layer.opacity,layer.cornerRadius,layer.masksToBounds,layer.contents ? NSStringFromClass([layer.contents class]) : @"nil",layer.delegate ? NSStringFromClass([layer.delegate class]) : @"nil"];
+    NSUInteger count=0;
+    for (CALayer *sub in layer.sublayers) { if (++count>30) break; WCPinLayers(sub,out,depth+1); }
+}
+static NSString *WCPinSnapshot(UIView *nav) {
+    UIViewController *vc=nil;
+    for (UIResponder *r=nav;r;r=r.nextResponder) if ([r isKindOfClass:UIViewController.class]) { vc=(UIViewController *)r; break; }
+    UIView *root=vc.isViewLoaded ? vc.view : nav;
+    NSMutableString *out=[NSMutableString stringWithFormat:@"WCPulse pin inspection ctg040\nPrivacy: class/frame/colors/layer structure only; no text or image content.\niOS=%@ controller=%@ glassAvailable=%d root=%@ nav=%@\n",UIDevice.currentDevice.systemVersion,NSStringFromClass(vc.class),NSClassFromString(@"UIGlassEffect")!=Nil,NSStringFromCGRect(root.bounds),NSStringFromCGRect([nav convertRect:nav.bounds toView:root])];
+    NSMutableArray<UIView *> *views=[NSMutableArray arrayWithObject:root];
+    NSMutableArray<NSNumber *> *parents=[NSMutableArray arrayWithObject:@(-1)];
+    BOOL truncated=NO;
+    for (NSUInteger i=0;i<views.count && i<1600;i++) {
+        UIView *v=views[i];
+        CGRect f=[v convertRect:v.bounds toView:root];
+        [out appendFormat:@"view=%lu parent=%@ class=%@ rect=%@ hidden=%d alpha=%.2f opaque=%d bg=%@ clips=%d subviews=%lu\n",(unsigned long)i,parents[i],NSStringFromClass(v.class),NSStringFromCGRect(f),v.hidden,v.alpha,v.opaque,WCPinColor(v.backgroundColor,v.traitCollection),v.clipsToBounds,(unsigned long)v.subviews.count];
+        // Detailed layers only in the upper half or the exact native pin nav.
+        if (v==nav || (CGRectGetMaxY(f)>0 && CGRectGetMinY(f)<root.bounds.size.height*0.55)) {
+            WCPinLayers(v.layer,out,0);
+            if ([v isKindOfClass:UIButton.class]) {
+                UIButton *b=(UIButton *)v;
+                [out appendFormat:@" button normalBG=%d selectedBG=%d highlightedBG=%d hasConfiguration=%d\n",[b backgroundImageForState:UIControlStateNormal]!=nil,[b backgroundImageForState:UIControlStateSelected]!=nil,[b backgroundImageForState:UIControlStateHighlighted]!=nil,b.configuration!=nil];
+            }
+            if ([v isKindOfClass:UIVisualEffectView.class]) [out appendFormat:@" effectClass=%@\n",NSStringFromClass(((UIVisualEffectView *)v).effect.class)];
+        }
+        for (UIView *child in v.subviews) {
+            if (views.count>=1600) { truncated=YES; break; }
+            [views addObject:child]; [parents addObject:@(i)];
         }
     }
-    if (pinBackdrop && ![pinBackdrop viewWithTag:CTGNativePinnedGlassTag]) {
-        pinBackdrop.backgroundColor = UIColor.clearColor;
-        pinBackdrop.layer.backgroundColor = UIColor.clearColor.CGColor;
-        pinBackdrop.clipsToBounds = YES;
-        id effect = nil;
-        Class glassClass = NSClassFromString(@"UIGlassEffect");
-        if (glassClass) { effect = [[glassClass alloc] init]; @try { [effect setValue:@0 forKey:@"style"]; } @catch (__unused NSException *e) {} }
-        if (![effect isKindOfClass:UIVisualEffect.class]) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
-        UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:effect];
-        glass.tag = CTGNativePinnedGlassTag; glass.userInteractionEnabled = NO;
-        glass.frame = pinBackdrop.bounds;
-        glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        glass.layer.cornerRadius = 28.0; glass.clipsToBounds = YES;
-        glass.layer.borderWidth = 0.7;
-        glass.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.40].CGColor;
-        [pinBackdrop insertSubview:glass atIndex:0];
-    }
-    // Give each native pin row its own capsule, including all rows shown after
-    // expanding the pin list. Scope by the exact native nav hierarchy + card
-    // dimensions; never scan the message transcript.
-    if (pinBackdrop) for (UIView *parent in queue) {
-        for (UIView *candidate in parent.subviews) {
-            if (![candidate isKindOfClass:UIButton.class] || [candidate viewWithTag:CTGNativePinnedGlassTag]) continue;
-            CGRect f = [candidate convertRect:candidate.bounds toView:nav];
-            CGFloat h=CGRectGetHeight(f), w=CGRectGetWidth(f), x=CGRectGetMinX(f);
-            BOOL insideBackdrop = CGRectIntersectsRect(f, [pinBackdrop convertRect:pinBackdrop.bounds toView:nav]);
-            BOOL nativePinRow = insideBackdrop && w >= navWidth*0.82 && h >= 38.0 && h <= 60.0 && x >= 0.0 && x < navWidth*0.12;
-            if (!nativePinRow) continue;
-            id effect = nil; Class glassClass = NSClassFromString(@"UIGlassEffect");
-            if (glassClass) { effect=[[glassClass alloc] init]; @try { [effect setValue:@0 forKey:@"style"]; } @catch (__unused NSException *e) {} }
-            if (![effect isKindOfClass:UIVisualEffect.class]) effect=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
-            UIVisualEffectView *glass=[[UIVisualEffectView alloc] initWithEffect:effect];
-            glass.tag=CTGNativePinnedGlassTag; glass.userInteractionEnabled=NO; glass.frame=candidate.bounds;
-            glass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-            glass.layer.cornerRadius=h*0.5; glass.clipsToBounds=YES; glass.layer.borderWidth=0.6;
-            glass.layer.borderColor=[UIColor colorWithWhite:1 alpha:0.36].CGColor;
-            candidate.backgroundColor=UIColor.clearColor; [candidate insertSubview:glass atIndex:0];
-        }
-    }
+    [out appendFormat:@"end count=%lu truncated=%d\n",(unsigned long)views.count,truncated];
+    return out;
 }
+@interface WCPinInspector : NSObject <UIGestureRecognizerDelegate>
+- (void)inspect:(UILongPressGestureRecognizer *)gesture;
+@end
+@implementation WCPinInspector
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)a shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)b { (void)a; (void)b; return YES; }
+- (void)inspect:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state!=UIGestureRecognizerStateBegan) return;
+    UIView *nav=gesture.view;
+    UIViewController *vc=nil;
+    for (UIResponder *r=nav;r;r=r.nextResponder) if ([r isKindOfClass:UIViewController.class]) { vc=(UIViewController *)r; break; }
+    if (!vc || vc.presentedViewController) return;
+    NSString *report=WCPinSnapshot(nav);
+    NSString *filename=[NSString stringWithFormat:@"WCPulse-pin-%@.txt",NSUUID.UUID.UUIDString];
+    NSURL *url=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:filename]];
+    NSError *error=nil;
+    if (![report writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:&error]) return;
+    UIActivityViewController *share=[[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+    share.popoverPresentationController.sourceView=nav;
+    share.popoverPresentationController.sourceRect=CGRectMake(nav.bounds.size.width*0.5,nav.bounds.size.height-1,1,1);
+    [vc presentViewController:share animated:YES completion:nil];
+}
+@end
+static const void *WCPinInspectorKey=&WCPinInspectorKey;
 static void NativePinnedNavLayout(id self, SEL cmd) {
-    IMP old = Original(self, cmd);
-    if (old) ((void (*)(id, SEL))old)(self, cmd);
-    CTGApplyNativePinnedBar((UIView *)self);
+    IMP old=Original(self,cmd);
+    if (old) ((void (*)(id,SEL))old)(self,cmd);
+    if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion<26) return;
+    UIView *nav=(UIView *)self;
+    if (objc_getAssociatedObject(nav,WCPinInspectorKey)) return;
+    WCPinInspector *target=[WCPinInspector new];
+    UILongPressGestureRecognizer *press=[[UILongPressGestureRecognizer alloc] initWithTarget:target action:@selector(inspect:)];
+    press.minimumPressDuration=1.5; press.cancelsTouchesInView=NO; press.delegate=target;
+    [nav addGestureRecognizer:press];
+    objc_setAssociatedObject(nav,WCPinInspectorKey,target,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
+
 static void InputInstallLayout(id self, SEL cmd) {
     if (!WCPulseEnterHook(self, cmd)) return;
     @try {
