@@ -12,16 +12,22 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Linux packages
         run: sudo apt-get update && sudo apt-get install -y clang make perl dpkg-dev git
-      - name: Set up Theos
+      - name: Set up Theos and SDK
         run: |
-          git clone --depth 1 https://github.com/theos/theos.git "$GITHUB_WORKSPACE/theos"
-          git clone --depth 1 https://github.com/theos/sdks.git "$GITHUB_WORKSPACE/theos/sdks" || true
-          "$GITHUB_WORKSPACE/theos/bin/install-toolchain" || true
+          git clone --depth 1 --recurse-submodules https://github.com/theos/theos.git "$RUNNER_TEMP/theos"
+          mkdir -p "$RUNNER_TEMP/theos/sdks" "$RUNNER_TEMP/theos/toolchain"
+          curl -fL --retry 3 https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz | tar -xJf - -C "$RUNNER_TEMP/theos/toolchain"
+          curl -fL --retry 3 https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz -o "$RUNNER_TEMP/sdk.tar.xz"
+          tar -xJf "$RUNNER_TEMP/sdk.tar.xz" -C "$RUNNER_TEMP/theos/sdks"
       - name: Build rootless package
         working-directory: WCPulseIntegrated
         env:
-          THEOS: ${{ github.workspace }}/theos
-        run: make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+          THEOS: ${{ runner.temp }}/theos
+        run: |
+          make -C WCPulseIntegrated THEOS="$RUNNER_TEMP/theos" FINALPACKAGE=1 package
+          mkdir -p out
+          cp WCPulseIntegrated/packages/*.deb out/
+          file out/*
       - uses: actions/upload-artifact@v4
         with:
           name: WCPulseReplica-2.7.0-ChatTitleGlass-0.2.9
