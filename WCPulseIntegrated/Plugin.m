@@ -27,6 +27,12 @@ static void Hook(Class cls, SEL sel, IMP replacement, const char *types) {
     if ([gHooked containsObject:key]) return;
     Method method = class_getInstanceMethod(cls, sel);
     if (!method) return;
+    // class_getInstanceMethod returns inherited methods too. Swizzling a child
+    // whose parent is already hooked makes its "original" IMP call the parent
+    // replacement, which can resolve back to the child's original recursively.
+    for (Class parent = class_getSuperclass(cls); parent; parent = class_getSuperclass(parent)) {
+        if ([gHooked containsObject:HookKey(parent, sel)]) return;
+    }
     IMP prior = method_getImplementation(method);
     class_replaceMethod(cls, sel, replacement, types ?: method_getTypeEncoding(method));
     gOriginals[key] = [NSValue valueWithPointer:prior];
@@ -98,17 +104,11 @@ static void ItemDataUpdate(id self, SEL cmd, __unsafe_unretained id data) {
     ApplyDetailedUnread(self);
 }
 static void InputInstallLayout(id self, SEL cmd);
-static void TitleInstallLayout(id self, SEL cmd);
-static void TitleInstallAppear(id self, SEL cmd, BOOL animated);
 static void WindowInstallLayout(id self, SEL cmd);
-static void InstallControllerTitleHooks(void) {
-    // A single UIWindow hook covers all visible app pages without swizzling
-    // UIViewController subclasses (which can recurse through super calls).
-    Hook(UIWindow.class, @selector(layoutSubviews), (IMP)WindowInstallLayout, "v@:");
-}
 static void InstallUnreadHooks(void) {
     if (!gOriginals) gOriginals = [NSMutableDictionary dictionary];
-    InstallControllerTitleHooks();
+    Hook(UIWindow.class, @selector(layoutSubviews), (IMP)WindowInstallLayout, "v@:");
+    Hook(WCClass(@"NewMainFrameViewController"), @selector(viewDidLayoutSubviews), (IMP)TitleInstallLayout, "v@:");
     Class cls = WCClass(@"MainFrameItemView");
     Hook(cls, NSSelectorFromString(@"updateMessageLabel"), (IMP)ItemMessageUpdate, "v@:");
     Hook(cls, NSSelectorFromString(@"updateWithCellData:"), (IMP)ItemDataUpdate, "v24@0:8@16");
@@ -509,11 +509,12 @@ static void InstallInputQuickActions(UIViewController *vc) {
 static void InstallInputForController(id self) { InstallInputQuickActions((UIViewController *)self); }
 
 static void InputInstallLayout(id self, SEL cmd) { IMP old = Original(self,cmd); if (old) ((void(*)(id,SEL))old)(self,cmd); InstallInputForController(self); CTGApply((UIViewController *)self); }
-static void TitleInstallLayout(id self, SEL cmd) { IMP old = Original(self,cmd); if (old) ((void(*)(id,SEL))old)(self,cmd); CTGApply((UIViewController *)self); }
-static void TitleInstallAppear(id self, SEL cmd, BOOL animated) { IMP old = Original(self,cmd); if (old) ((void(*)(id,SEL,BOOL))old)(self,cmd,animated); CTGApply((UIViewController *)self); }
+static BOOL gApplyingWindowTitles;
 static void WindowInstallLayout(id self, SEL cmd) {
     IMP old = Original(self, cmd);
     if (old) ((void (*)(id, SEL))old)(self, cmd);
+    if (gApplyingWindowTitles) return;
+    gApplyingWindowTitles = YES;
     UIWindow *window = (UIWindow *)self;
     UIViewController *root = window.rootViewController;
     if (!root || !window.isKeyWindow) return;
@@ -528,6 +529,7 @@ static void WindowInstallLayout(id self, SEL cmd) {
             if (top && ![queue containsObject:top]) [queue addObject:top];
         }
     }
+    gApplyingWindowTitles = NO;
 }
 
 @interface WCPulseInputQuickActionsViewController : UITableViewController @end
