@@ -23,7 +23,7 @@ jobs:
         env:
           THEOS: ${{ runner.temp }}/theos
         run: |
-          make -C WCPulseIntegrated THEOS="$RUNNER_TEMP/theos" FINALPACKAGE=1 package
+          make -C WCPulseIntegrated THEOS="$RUNNER_TEMP/theos" FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless package
           mkdir -p out
           cp WCPulseIntegrated/packages/*.deb out/
           file out/*
