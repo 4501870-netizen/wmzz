@@ -277,6 +277,10 @@ static void CTGRestore(UIViewController *vc) {
 static void CTGApply(UIViewController *vc) {
     if (!vc.isViewLoaded || !vc.view.window || !vc.navigationController) return;
     BOOL global=CTGGlobalEnabled(), chat=CTGIsChat(vc);
+    BOOL home=[NSStringFromClass(vc.class) isEqualToString:@"NewMainFrameViewController"];
+    // Keep WeChat's native MFTitleView on the home screen; the chat capsule
+    // only applies to the dedicated MMTitleView-based chat controller.
+    if (home) { CTGRestore(vc); return; }
     if (!global && !(chat && CTGChatEnabled())) { CTGRestore(vc); return; }
     UINavigationItem *item=vc.navigationItem;
     CTGTitleHeader *header=objc_getAssociatedObject(vc,CTGHeaderKey);
