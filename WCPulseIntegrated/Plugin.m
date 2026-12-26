@@ -412,6 +412,12 @@ static void CTGApply(UIViewController *vc) {
 }
 
 
+static void TitleInstallLayout(id self, SEL cmd) {
+    IMP old = Original(self, cmd);
+    if (old) ((void (*)(id, SEL))old)(self, cmd);
+    CTGApply((UIViewController *)self);
+}
+
 static const void *kInputTargetKey = &kInputTargetKey;
 static const void *kInputRightGestureKey = &kInputRightGestureKey;
 static const void *kInputLeftGestureKey = &kInputLeftGestureKey;
