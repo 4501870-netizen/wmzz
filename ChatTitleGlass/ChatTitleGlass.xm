@@ -21,7 +21,7 @@ static void CTGCollectLabels(UIView *root, UINavigationBar *bar, NSMutableArray<
 @property(nonatomic,strong) UILabel *memberLabel;
 @property(nonatomic,strong) UIImageView *muteImageView;
 @property(nonatomic,strong) UIView *contentRow;
-@property(nonatomic,strong) UIView *nativeContentView;
+@property(nonatomic,assign) BOOL hasNativeAccessory;
 - (void)setNativeContentView:(UIView *)view;
 - (void)setMemberText:(NSString *)memberText muteImage:(UIImage *)muteImage;
 @property(nonatomic,assign) CGFloat maximumWidth;
@@ -48,6 +48,7 @@ static void CTGCollectLabels(UIView *root, UINavigationBar *bar, NSMutableArray<
         [report appendFormat:@"label%lu frame=%@ len=%lu class=%@\\n",(unsigned long)n++,NSStringFromCGRect(f),(unsigned long)candidate.text.length,NSStringFromClass(candidate.class)];
     }
     UIView *original=objc_getAssociatedObject(vc,CTGOriginalTitleViewKey);
+    [report appendFormat:@"nativeSourcePresent=%d accessoryPresent=%d accessoryTextLen=%lu titleTextLen=%lu\n",original!=nil,self.hasNativeAccessory,(unsigned long)self.memberLabel.text.length,(unsigned long)self.titleLabel.text.length];
     [report appendFormat:@"originalTitleView=%@ frame=%@ itemTitleLen=%lu\\n",NSStringFromClass(original.class),NSStringFromCGRect(original.frame),(unsigned long)vc.navigationItem.title.length];
     if (original) {
         NSMutableArray<UIView *> *originalTree=[NSMutableArray arrayWithObject:original];
@@ -134,20 +135,50 @@ static void CTGCollectLabels(UIView *root, UINavigationBar *bar, NSMutableArray<
     [self invalidateIntrinsicContentSize];
     [self setNeedsLayout];
 }
+- (UILabel *)ctg_cloneLabel:(UILabel *)source {
+    UILabel *copy=[UILabel new];
+    copy.text=source.text; copy.attributedText=source.attributedText;
+    copy.font=source.font; copy.textColor=source.textColor;
+    copy.highlightedTextColor=source.highlightedTextColor; copy.shadowColor=source.shadowColor;
+    copy.shadowOffset=source.shadowOffset; copy.textAlignment=source.textAlignment;
+    copy.lineBreakMode=NSLineBreakByTruncatingTail; copy.numberOfLines=1;
+    copy.adjustsFontSizeToFitWidth=source.adjustsFontSizeToFitWidth;
+    copy.minimumScaleFactor=source.minimumScaleFactor; copy.baselineAdjustment=source.baselineAdjustment;
+    copy.semanticContentAttribute=source.semanticContentAttribute;
+    copy.backgroundColor=UIColor.clearColor; copy.userInteractionEnabled=NO;
+    return copy;
+}
 - (void)setNativeContentView:(UIView *)view {
-    if (_nativeContentView==view) return;
-    [_nativeContentView removeFromSuperview]; _nativeContentView=view;
-    if (view) { [_contentRow addSubview:view]; }
-    [self invalidateIntrinsicContentSize];
-    [self setNeedsLayout];
+    if (!view) return;
+    UILabel *title=nil,*member=nil; UIImageView *icon=nil;
+    for (UIView *child in view.subviews) {
+        if ([child isKindOfClass:UILabel.class]) { if (!title) title=(UILabel *)child; else member=(UILabel *)child; }
+        if ([child isKindOfClass:UIView.class] && ![child isKindOfClass:UILabel.class]) {
+            for (UIView *part in child.subviews) {
+                if ([part isKindOfClass:UILabel.class] && !member) member=(UILabel *)part;
+                if ([part isKindOfClass:UIImageView.class] && ((UIImageView *)part).image) icon=(UIImageView *)part;
+            }
+        }
+    }
+    if (title) {
+        UILabel *clone=[self ctg_cloneLabel:title]; [_titleLabel removeFromSuperview];
+        _titleLabel=clone; [_contentRow addSubview:clone];
+    }
+    [_memberLabel removeFromSuperview]; _memberLabel=nil;
+    [_muteImageView removeFromSuperview]; _muteImageView=nil;
+    if (member) { _memberLabel=[self ctg_cloneLabel:member]; [_contentRow addSubview:_memberLabel]; }
+    if (icon) { _muteImageView=[UIImageView new]; _muteImageView.image=icon.image; _muteImageView.contentMode=icon.contentMode; _muteImageView.tintColor=icon.tintColor; _muteImageView.userInteractionEnabled=NO; [_contentRow addSubview:_muteImageView]; }
+    self.hasNativeAccessory=(member!=nil || icon!=nil);
+    [self invalidateIntrinsicContentSize]; [self setNeedsLayout];
 }
 - (void)setMemberText:(NSString *)memberText muteImage:(UIImage *)muteImage {
     if (!_memberLabel) { _memberLabel=[UILabel new]; _memberLabel.font=[UIFont systemFontOfSize:12]; _memberLabel.textColor=_titleLabel.textColor; _memberLabel.userInteractionEnabled=NO; [_contentRow addSubview:_memberLabel]; }
     _memberLabel.text=memberText;
     if (!_muteImageView) { _muteImageView=[UIImageView new]; _muteImageView.contentMode=UIViewContentModeScaleAspectFit; _muteImageView.userInteractionEnabled=NO; [_contentRow addSubview:_muteImageView]; }
-    _muteImageView.image=muteImage; [self setNeedsLayout];
+    _muteImageView.image=muteImage; self.hasNativeAccessory=(memberText.length>0 || muteImage!=nil); [self invalidateIntrinsicContentSize]; [self setNeedsLayout];
 }
 - (CGSize)intrinsicContentSize {
+
     CGFloat w=ceil([_titleLabel sizeThatFits:CGSizeMake(CGFLOAT_MAX,28)].width)+32.0;
     if (_memberLabel.text.length) w+=ceil([_memberLabel sizeThatFits:CGSizeMake(CGFLOAT_MAX,24)].width)+4;
     if (_muteImageView.image) w+=18;
@@ -166,17 +197,20 @@ static void CTGCollectLabels(UIView *root, UINavigationBar *bar, NSMutableArray<
     _capsuleView.contentView.clipsToBounds = YES;
     _contentRow.frame = capsule;
     CGFloat pad=12.0, x=pad;
-    if (_nativeContentView) {
-        CGSize n=[_nativeContentView sizeThatFits:CGSizeMake(MAX(0,w-2*pad),h)];
-        CGFloat nw=MIN(ceil(n.width),MAX(0,w-2*pad));
-        _nativeContentView.frame=CGRectMake(x,0,nw,h);
-        _titleLabel.hidden=YES; _memberLabel.hidden=YES; _muteImageView.hidden=YES;
-    } else {
+    {
         CGFloat mw=_memberLabel.text.length?ceil([_memberLabel sizeThatFits:CGSizeMake(w,h)].width):0;
         CGFloat iw=_muteImageView.image?14:0;
         CGFloat gaps=(mw>0?4:0)+(iw>0?4:0);
         CGFloat titleW=MAX(0,w-2*pad-mw-iw-gaps);
-        _titleLabel.frame=CGRectMake(x,0,titleW,h); x+=titleW;
+        _titleLabel.hidden=NO; _titleLabel.frame=CGRectMake(x,0,titleW,h);
+        if (titleW>0) {
+            CAGradientLayer *fade=(CAGradientLayer *)_titleLabel.layer.mask;
+            if (![fade isKindOfClass:CAGradientLayer.class]) { fade=[CAGradientLayer layer]; _titleLabel.layer.mask=fade; }
+            fade.frame=_titleLabel.bounds; fade.startPoint=CGPointMake(0,0.5); fade.endPoint=CGPointMake(1,0.5);
+            fade.colors=@[(id)UIColor.blackColor.CGColor,(id)UIColor.blackColor.CGColor,(id)[UIColor colorWithWhite:0 alpha:0].CGColor];
+            fade.locations=@[@0.0,@0.84,@1.0];
+        } else { _titleLabel.layer.mask=nil; }
+        x+=titleW;
         _memberLabel.hidden=(mw<=0); if(mw>0){_memberLabel.frame=CGRectMake(x+4,0,mw,h);x+=mw+4;}
         _muteImageView.hidden=(iw<=0); if(iw>0)_muteImageView.frame=CGRectMake(x+4,(h-iw)/2,iw,iw);
     }
@@ -246,10 +280,25 @@ static void CTGApply(UIViewController *vc) {
     if (!global && !(chat && CTGChatEnabled())) { CTGRestore(vc); return; }
     UINavigationItem *item=vc.navigationItem;
     CTGTitleHeader *header=objc_getAssociatedObject(vc,CTGHeaderKey);
+    UIView *liveTitleView=item.titleView;
+    // WeChat may construct MMTitleView after viewWillAppear. Capture it on the
+    // first layout where it exists, before replacing it with our header.
+    if (liveTitleView && liveTitleView != header && ![liveTitleView isKindOfClass:CTGTitleHeader.class]) {
+        objc_setAssociatedObject(vc,CTGOriginalTitleViewKey,liveTitleView,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!objc_getAssociatedObject(vc,CTGOriginalTitleKey))
+            objc_setAssociatedObject(vc,CTGOriginalTitleKey,item.title ?: @"",OBJC_ASSOCIATION_COPY_NONATOMIC);
+    }
+    UIView *capturedTitleView=objc_getAssociatedObject(vc,CTGOriginalTitleViewKey);
+    // For chat pages, wait until WeChat has installed MMTitleView. Installing
+    // earlier would replace an empty title slot and lose the native count/icon.
+    if (chat && !capturedTitleView &&
+        ![NSStringFromClass(liveTitleView.class) isEqualToString:@"MMTitleView"]) return;
     if (!header) {
-        objc_setAssociatedObject(vc,CTGOriginalTitleKey,item.title ?: @"",OBJC_ASSOCIATION_COPY_NONATOMIC);
-        objc_setAssociatedObject(vc,CTGOriginalTitleViewKey,item.titleView,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        UIView *originalTitleView=item.titleView;
+        if (!objc_getAssociatedObject(vc,CTGOriginalTitleKey))
+            objc_setAssociatedObject(vc,CTGOriginalTitleKey,item.title ?: @"",OBJC_ASSOCIATION_COPY_NONATOMIC);
+        UIView *originalTitleView=capturedTitleView ?: item.titleView;
+        if (originalTitleView && originalTitleView != header && ![originalTitleView isKindOfClass:CTGTitleHeader.class])
+            objc_setAssociatedObject(vc,CTGOriginalTitleViewKey,originalTitleView,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         UILabel *native=nil;
         if ([originalTitleView isKindOfClass:UILabel.class]) native=(UILabel *)originalTitleView;
         else if (originalTitleView && ![originalTitleView isKindOfClass:CTGTitleHeader.class]) {
@@ -265,6 +314,9 @@ static void CTGApply(UIViewController *vc) {
         header.maximumWidth=MAX(96, CGRectGetWidth(vc.view.bounds)-132.0);
         objc_setAssociatedObject(header, CTGControllerKey, vc, OBJC_ASSOCIATION_ASSIGN);
         [header setTitle:text sourceLabel:native];
+        if (originalTitleView && ![originalTitleView isKindOfClass:CTGTitleHeader.class]) {
+            [header setNativeContentView:originalTitleView];
+        }
         objc_setAssociatedObject(vc,CTGHeaderKey,header,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     } else {
         UILabel *native=nil;
@@ -277,7 +329,12 @@ static void CTGApply(UIViewController *vc) {
         }
         if (!native && !chat) native=CTGFindNavLabel(vc.navigationController.navigationBar);
         NSString *text=item.title.length ? item.title : (native.text.length ? native.text : @"");
-        if (text.length && ![text isEqualToString:header.titleLabel.text]) [header setTitle:text sourceLabel:native];
+        if (originalTitleView && ![originalTitleView isKindOfClass:CTGTitleHeader.class]) {
+            // Snapshot the current native children before assigning anything back
+            // to UINavigationItem. The source remains untouched and un-reparented.
+            [header setNativeContentView:originalTitleView];
+        }
+        if (text.length && ![text isEqualToString:header.titleLabel.text] && !header.hasNativeAccessory) [header setTitle:text sourceLabel:native];
     }
     header.maximumWidth=MAX(96,CGRectGetWidth(vc.view.bounds)-132.0);
     [header invalidateIntrinsicContentSize];
