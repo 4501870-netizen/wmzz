@@ -8,7 +8,6 @@ static const void *CTGControllerKey = &CTGControllerKey;
 static const void *CTGOriginalTitleKey = &CTGOriginalTitleKey;
 static const void *CTGOriginalTitleViewKey = &CTGOriginalTitleViewKey;
 static const void *CTGHeaderKey = &CTGHeaderKey;
-static const NSInteger CTGHeaderTag = 0x43544731;
 static const NSInteger CTGGlassTag = 0x43544732;
 
 // WCG-style dedicated title control: effect-backed capsule + native-styled text.
