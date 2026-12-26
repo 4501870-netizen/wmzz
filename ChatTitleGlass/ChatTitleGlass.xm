@@ -224,11 +224,6 @@ static void CTGCollectLabels(UIView *root, UINavigationBar *bar, NSMutableArray<
 }
 @end
 
-static BOOL CTGPref(NSString *key) {
-    id v = (__bridge_transfer id)CFPreferencesCopyAppValue((__bridge CFStringRef)key, CFSTR("com.wechat.liquidglass"));
-    if (!v) v = [[NSUserDefaults standardUserDefaults] objectForKey:key];
-    return [v respondsToSelector:@selector(boolValue)] ? [v boolValue] : NO;
-}
 static BOOL CTGStandaloneEnabled(void) {
     NSUserDefaults *d=NSUserDefaults.standardUserDefaults;
     id saved=[d objectForKey:@"com.huami.chattitleglass.enabled"];
