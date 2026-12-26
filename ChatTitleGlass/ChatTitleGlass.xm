@@ -13,6 +13,7 @@ static const NSInteger CTGGlassTag = 0x43544732;
 static BOOL CTGGlobalEnabled(void);
 static BOOL CTGChatEnabled(void);
 static void CTGCollectLabels(UIView *root, UINavigationBar *bar, NSMutableArray<UILabel *> *out);
+static void CTGAppendTree(UIView *view, UIView *coordinateRoot, NSMutableString *out, NSUInteger depth, NSUInteger *count);
 
 // WCG-style dedicated title control: effect-backed capsule + native-styled text.
 @interface CTGTitleHeader : UIControl
@@ -191,16 +192,35 @@ static void CTGApply(UIViewController *vc) {
     if (!header) {
         objc_setAssociatedObject(vc,CTGOriginalTitleKey,item.title ?: @"",OBJC_ASSOCIATION_COPY_NONATOMIC);
         objc_setAssociatedObject(vc,CTGOriginalTitleViewKey,item.titleView,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        UILabel *native=CTGFindNavLabel(vc.navigationController.navigationBar);
-        NSString *text=native.text ?: item.title ?: item.titleView.accessibilityLabel ?: @"";
+        UIView *originalTitleView=item.titleView;
+        UILabel *native=nil;
+        if ([originalTitleView isKindOfClass:UILabel.class]) native=(UILabel *)originalTitleView;
+        else if (originalTitleView && ![originalTitleView isKindOfClass:CTGTitleHeader.class]) {
+            NSMutableArray<UILabel *> *titleLabels=[NSMutableArray array];
+            CTGCollectLabels(originalTitleView,vc.navigationController.navigationBar,titleLabels);
+            if (titleLabels.count) native=titleLabels.firstObject;
+        }
+        // WCCustomNavigationBar also contains a centered app-name label (e.g.
+        // “微信”). Never promote that unrelated label to a chat title.
+        if (!native && !chat) native=CTGFindNavLabel(vc.navigationController.navigationBar);
+        NSString *text=item.title.length ? item.title : (native.text.length ? native.text : (originalTitleView.accessibilityLabel ?: @""));
         header=[[CTGTitleHeader alloc] initWithFrame:CGRectMake(0,0,96,44)];
         header.maximumWidth=MAX(96, CGRectGetWidth(vc.view.bounds)-132.0);
         objc_setAssociatedObject(header, CTGControllerKey, vc, OBJC_ASSOCIATION_ASSIGN);
         [header setTitle:text sourceLabel:native];
         objc_setAssociatedObject(vc,CTGHeaderKey,header,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     } else {
-        UILabel *native=CTGFindNavLabel(vc.navigationController.navigationBar);
-        if (native && ![native isDescendantOfView:header]) [header setTitle:native.text sourceLabel:native];
+        UILabel *native=nil;
+        UIView *originalTitleView=objc_getAssociatedObject(vc,CTGOriginalTitleViewKey);
+        if ([originalTitleView isKindOfClass:UILabel.class]) native=(UILabel *)originalTitleView;
+        else if (originalTitleView && ![originalTitleView isKindOfClass:CTGTitleHeader.class]) {
+            NSMutableArray<UILabel *> *titleLabels=[NSMutableArray array];
+            CTGCollectLabels(originalTitleView,vc.navigationController.navigationBar,titleLabels);
+            if (titleLabels.count) native=titleLabels.firstObject;
+        }
+        if (!native && !chat) native=CTGFindNavLabel(vc.navigationController.navigationBar);
+        NSString *text=item.title.length ? item.title : (native.text.length ? native.text : @"");
+        if (text.length && ![text isEqualToString:header.titleLabel.text]) [header setTitle:text sourceLabel:native];
     }
     header.maximumWidth=MAX(96,CGRectGetWidth(vc.view.bounds)-132.0);
     [header invalidateIntrinsicContentSize];
