@@ -105,6 +105,7 @@ static void ItemDataUpdate(id self, SEL cmd, __unsafe_unretained id data) {
 }
 static void TitleInstallLayout(id self, SEL cmd);
 static void TitleInstallAppear(id self, SEL cmd, BOOL animated);
+static void InputInstallLayout(id self, SEL cmd);
 static void InstallInputForController(id self);
 static void InstallUnreadHooks(void) {
     if (!gOriginals) gOriginals = [NSMutableDictionary dictionary];
