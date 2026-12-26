@@ -126,6 +126,7 @@ static void InstallUnreadHooks(void) {
 static const void *CTGOriginalTitleKey = &CTGOriginalTitleKey;
 static const void *CTGOriginalTitleViewKey = &CTGOriginalTitleViewKey;
 static const void *CTGHeaderKey = &CTGHeaderKey;
+static const void *CTGApplyingKey = &CTGApplyingKey;
 static const NSInteger CTGGlassTag = 0x43544732;
 
 static BOOL CTGGlobalEnabled(void);
@@ -334,11 +335,13 @@ static BOOL CTGSupportsIOS26(void) {
     return NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26;
 }
 static void CTGApply(UIViewController *vc) {
+    if (!vc || objc_getAssociatedObject(vc, CTGApplyingKey)) return;
     if (!vc.isViewLoaded || !vc.view.window || !vc.navigationController) return;
-    if (!CTGSupportsIOS26()) { CTGRestore(vc); return; }
+    objc_setAssociatedObject(vc, CTGApplyingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!CTGSupportsIOS26()) { CTGRestore(vc); objc_setAssociatedObject(vc, CTGApplyingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); return; }
     BOOL global=CTGGlobalEnabled(), chat=CTGIsChat(vc);
     BOOL enabled = chat ? CTGChatEnabled() : (global && !CTGIsHome(vc));
-    if (!enabled) { CTGRestore(vc); return; }
+    if (!enabled) { CTGRestore(vc); objc_setAssociatedObject(vc, CTGApplyingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); return; }
     UINavigationItem *item=vc.navigationItem;
     CTGTitleHeader *header=objc_getAssociatedObject(vc,CTGHeaderKey);
     UIView *liveTitleView=item.titleView;
@@ -353,7 +356,10 @@ static void CTGApply(UIViewController *vc) {
     // For chat pages, wait until WeChat has installed MMTitleView. Installing
     // earlier would replace an empty title slot and lose the native count/icon.
     if (chat && !capturedTitleView &&
-        ![NSStringFromClass(liveTitleView.class) isEqualToString:@"MMTitleView"]) return;
+        ![NSStringFromClass(liveTitleView.class) isEqualToString:@"MMTitleView"]) {
+        objc_setAssociatedObject(vc, CTGApplyingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
     if (!header) {
         if (!objc_getAssociatedObject(vc,CTGOriginalTitleKey))
             objc_setAssociatedObject(vc,CTGOriginalTitleKey,item.title ?: @"",OBJC_ASSOCIATION_COPY_NONATOMIC);
@@ -408,13 +414,37 @@ static void CTGApply(UIViewController *vc) {
     // feedback loop was causing the repeated transition/overlap seen in logs.
     [header setNeedsLayout];
     [header layoutIfNeeded];
+    objc_setAssociatedObject(vc, CTGApplyingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 
+static NSString *WCPulseHookGuardKey(id self, SEL cmd) {
+    return [NSString stringWithFormat:@"WCPulse/%p/%p", self, cmd];
+}
+static BOOL WCPulseEnterHook(id self, SEL cmd) {
+    NSMutableSet *active = NSThread.currentThread.threadDictionary[@"WCPulse.activeHooks"];
+    if (!active) {
+        active = [NSMutableSet set];
+        NSThread.currentThread.threadDictionary[@"WCPulse.activeHooks"] = active;
+    }
+    NSString *key = WCPulseHookGuardKey(self, cmd);
+    if ([active containsObject:key]) return NO;
+    [active addObject:key];
+    return YES;
+}
+static void WCPulseLeaveHook(id self, SEL cmd) {
+    NSMutableSet *active = NSThread.currentThread.threadDictionary[@"WCPulse.activeHooks"];
+    [active removeObject:WCPulseHookGuardKey(self, cmd)];
+}
 static void TitleInstallLayout(id self, SEL cmd) {
-    IMP old = Original(self, cmd);
-    if (old) ((void (*)(id, SEL))old)(self, cmd);
-    CTGApply((UIViewController *)self);
+    if (!WCPulseEnterHook(self, cmd)) return;
+    @try {
+        IMP old = Original(self, cmd);
+        if (old) ((void (*)(id, SEL))old)(self, cmd);
+        CTGApply((UIViewController *)self);
+    } @finally {
+        WCPulseLeaveHook(self, cmd);
+    }
 }
 
 static const void *kInputTargetKey = &kInputTargetKey;
@@ -513,7 +543,17 @@ static void InstallInputQuickActions(UIViewController *vc) {
 }
 static void InstallInputForController(id self) { InstallInputQuickActions((UIViewController *)self); }
 
-static void InputInstallLayout(id self, SEL cmd) { IMP old = Original(self,cmd); if (old) ((void(*)(id,SEL))old)(self,cmd); InstallInputForController(self); CTGApply((UIViewController *)self); }
+static void InputInstallLayout(id self, SEL cmd) {
+    if (!WCPulseEnterHook(self, cmd)) return;
+    @try {
+        IMP old = Original(self, cmd);
+        if (old) ((void (*)(id, SEL))old)(self, cmd);
+        InstallInputForController(self);
+        CTGApply((UIViewController *)self);
+    } @finally {
+        WCPulseLeaveHook(self, cmd);
+    }
+}
 @interface WCPulseInputQuickActionsViewController : UITableViewController @end
 @implementation WCPulseInputQuickActionsViewController
 - (void)viewDidLoad {
