@@ -354,10 +354,37 @@ static void CTGApply(UIViewController *vc) {
     [header layoutIfNeeded];
     CTGLog(vc,header,item);
 }
+@interface CTGDiagProbe : NSObject
+@property(nonatomic,weak) UIViewController *controller;
+- (void)handle:(UILongPressGestureRecognizer *)g;
+@end
+@implementation CTGDiagProbe
+- (void)handle:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    UIViewController *vc=self.controller;
+    UINavigationBar *bar=vc.navigationController.navigationBar;
+    UINavigationItem *item=vc.navigationItem;
+    NSMutableString *s=[NSMutableString stringWithFormat:@"[CTG probe]\ncontroller=%@\nnav=%@ bounds=%@\nitemTitleLen=%lu titleView=%@ frame=%@ global=%d chat=%d\n",NSStringFromClass(vc.class),NSStringFromClass(bar.class),NSStringFromCGRect(bar.bounds),(unsigned long)item.title.length,NSStringFromClass(item.titleView.class),NSStringFromCGRect(item.titleView.frame),CTGGlobalEnabled(),CTGChatEnabled()];
+    NSMutableArray *q=[NSMutableArray arrayWithObject:bar];
+    for(NSUInteger i=0;i<q.count && i<140;i++) { UIView *v=q[i]; NSUInteger n=[v isKindOfClass:UILabel.class]?((UILabel *)v).text.length:0; BOOL img=[v isKindOfClass:UIImageView.class]&&((UIImageView *)v).image!=nil; [s appendFormat:@"v%lu %@ %@ h%d a%.2f txt%lu img%d kids%lu\n",(unsigned long)i,NSStringFromClass(v.class),NSStringFromCGRect([v convertRect:v.bounds toView:bar]),v.hidden,v.alpha,(unsigned long)n,img,(unsigned long)v.subviews.count]; [q addObjectsFromArray:v.subviews]; }
+    UIPasteboard.generalPasteboard.string=s; UIImpactFeedbackGenerator *f=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight]; [f impactOccurred];
+}
+@end
+static void CTGInstallProbe(UIViewController *vc) {
+#if CTG_DIAGNOSTIC_MODE
+    UINavigationBar *bar=vc.navigationController.navigationBar;
+    if (!bar) return;
+    CTGDiagProbe *p=objc_getAssociatedObject(bar,@selector(CTGInstallProbe));
+    if (p) { p.controller=vc; return; }
+    p=[CTGDiagProbe new]; p.controller=vc;
+    UILongPressGestureRecognizer *g=[[UILongPressGestureRecognizer alloc] initWithTarget:p action:@selector(handle:)]; g.minimumPressDuration=1.0; g.cancelsTouchesInView=NO; [bar addGestureRecognizer:g];
+    objc_setAssociatedObject(bar,@selector(CTGInstallProbe),p,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+#endif
+}
 %hook UIViewController
-- (void)viewDidLayoutSubviews { %orig; CTGApply(self); }
-- (void)viewWillAppear:(BOOL)animated { %orig; CTGApply(self); }
-- (void)viewDidAppear:(BOOL)animated { %orig; CTGApply(self); }
+- (void)viewDidLayoutSubviews { %orig; CTGInstallProbe(self); CTGApply(self); }
+- (void)viewWillAppear:(BOOL)animated { %orig; CTGInstallProbe(self); CTGApply(self); }
+- (void)viewDidAppear:(BOOL)animated { %orig; CTGInstallProbe(self); CTGApply(self); }
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
     if (self.navigationController.topViewController != self) CTGRestore(self);
