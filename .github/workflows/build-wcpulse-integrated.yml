@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux packages
-        run: sudo apt-get update && sudo apt-get install -y clang make perl ldid dpkg-dev git
+        run: sudo apt-get update && sudo apt-get install -y clang make perl dpkg-dev git
       - name: Set up Theos
         run: |
           git clone --depth 1 https://github.com/theos/theos.git "$GITHUB_WORKSPACE/theos"
