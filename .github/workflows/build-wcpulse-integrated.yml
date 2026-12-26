@@ -1,0 +1,29 @@
+name: Build WCPulseReplica + ChatTitleGlass
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'WCPulseIntegrated/**'
+      - '.github/workflows/build-wcpulse-integrated.yml'
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux packages
+        run: sudo apt-get update && sudo apt-get install -y clang make perl ldid dpkg-dev git
+      - name: Set up Theos
+        run: |
+          git clone --depth 1 https://github.com/theos/theos.git "$GITHUB_WORKSPACE/theos"
+          git clone --depth 1 https://github.com/theos/sdks.git "$GITHUB_WORKSPACE/theos/sdks"
+          "$GITHUB_WORKSPACE/theos/bin/install-toolchain" || true
+      - name: Build rootless package
+        working-directory: WCPulseIntegrated
+        env:
+          THEOS: ${{ github.workspace }}/theos
+        run: make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WCPulseReplica-2.7.0-ChatTitleGlass-0.2.9
+          path: WCPulseIntegrated/packages/*.deb
+          if-no-files-found: error
