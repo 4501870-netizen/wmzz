@@ -1,6 +1,6 @@
 Package: com.example.wechat.wcpulsereplica
 Name: WCPulseReplica
-Version: 2.7.0-ctg042
+Version: 2.7.0-ctg043
 Architecture: iphoneos-arm64e
 Description: WCPulseReplica with ChatTitleGlass 0.2.9 integration
 Maintainer: 4501870-netizen
