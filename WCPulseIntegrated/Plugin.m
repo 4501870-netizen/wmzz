@@ -452,6 +452,16 @@ static void TitleInstallLayout(id self, SEL cmd) {
         WCPulseLeaveHook(self, cmd);
     }
 }
+static void TitleInstallAppear(id self, SEL cmd, BOOL animated) {
+    if (!WCPulseEnterHook(self, cmd)) return;
+    @try {
+        IMP old = Original(self, cmd);
+        if (old) ((void (*)(id, SEL, BOOL))old)(self, cmd, animated);
+        CTGApply((UIViewController *)self);
+    } @finally {
+        WCPulseLeaveHook(self, cmd);
+    }
+}
 
 static const void *kInputTargetKey = &kInputTargetKey;
 static const void *kInputRightGestureKey = &kInputRightGestureKey;
