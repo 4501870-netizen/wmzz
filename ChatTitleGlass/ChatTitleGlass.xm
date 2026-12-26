@@ -13,7 +13,6 @@ static const NSInteger CTGGlassTag = 0x43544732;
 static BOOL CTGGlobalEnabled(void);
 static BOOL CTGChatEnabled(void);
 static void CTGCollectLabels(UIView *root, UINavigationBar *bar, NSMutableArray<UILabel *> *out);
-static void CTGAppendTree(UIView *view, UIView *coordinateRoot, NSMutableString *out, NSUInteger depth, NSUInteger *count);
 
 // WCG-style dedicated title control: effect-backed capsule + native-styled text.
 @interface CTGTitleHeader : UIControl
