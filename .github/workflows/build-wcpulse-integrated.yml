@@ -20,7 +20,6 @@ jobs:
           curl -fL --retry 3 https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz -o "$RUNNER_TEMP/sdk.tar.xz"
           tar -xJf "$RUNNER_TEMP/sdk.tar.xz" -C "$RUNNER_TEMP/theos/sdks"
       - name: Build rootless package
-        working-directory: WCPulseIntegrated
         env:
           THEOS: ${{ runner.temp }}/theos
         run: |
