@@ -12,6 +12,8 @@ static const NSInteger CTGGlassTag = 0x43544732;
 
 static BOOL CTGGlobalEnabled(void);
 static BOOL CTGChatEnabled(void);
+static BOOL CTGStandaloneEnabled(void);
+static void CTGSetStandaloneEnabled(BOOL value);
 static void CTGCollectLabels(UIView *root, UINavigationBar *bar, NSMutableArray<UILabel *> *out);
 
 // WCG-style dedicated title control: effect-backed capsule + native-styled text.
@@ -227,8 +229,17 @@ static BOOL CTGPref(NSString *key) {
     if (!v) v = [[NSUserDefaults standardUserDefaults] objectForKey:key];
     return [v respondsToSelector:@selector(boolValue)] ? [v boolValue] : NO;
 }
-static BOOL CTGGlobalEnabled(void) { return CTGPref(@"wclg_global_title_capsule_enabled"); }
-static BOOL CTGChatEnabled(void) { return CTGPref(@"flg_chat_title_capsule") || CTGPref(@"wclg_simulated_chat_title_capsule_enabled"); }
+static BOOL CTGStandaloneEnabled(void) {
+    NSUserDefaults *d=NSUserDefaults.standardUserDefaults;
+    id saved=[d objectForKey:@"com.huami.chattitleglass.enabled"];
+    return saved ? [saved boolValue] : YES;
+}
+static void CTGSetStandaloneEnabled(BOOL enabled) {
+    [NSUserDefaults.standardUserDefaults setBool:enabled forKey:@"com.huami.chattitleglass.enabled"];
+    [NSUserDefaults.standardUserDefaults synchronize];
+}
+static BOOL CTGGlobalEnabled(void) { return CTGStandaloneEnabled(); }
+static BOOL CTGChatEnabled(void) { return CTGStandaloneEnabled(); }
 static BOOL CTGIsChat(UIViewController *vc) {
     NSString *n = NSStringFromClass(vc.class).lowercaseString;
     return [n containsString:@"basemsgcontent"] || [n containsString:@"chat"] || [n containsString:@"msgcontent"] || [n containsString:@"session"];
@@ -357,8 +368,18 @@ static void CTGApply(UIViewController *vc) {
 @interface CTGDiagProbe : NSObject
 @property(nonatomic,weak) UIViewController *controller;
 - (void)handle:(UILongPressGestureRecognizer *)g;
+- (void)toggle:(UILongPressGestureRecognizer *)g;
 @end
 @implementation CTGDiagProbe
+- (void)toggle:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    UIViewController *vc=self.controller;
+    BOOL enabled=!CTGStandaloneEnabled(); CTGSetStandaloneEnabled(enabled);
+    for (UIViewController *child in vc.navigationController.viewControllers) CTGApply(child);
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"ChatTitleGlass" message:(enabled?@"独立标题胶囊已开启。":@"独立标题胶囊已关闭。") preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    [vc presentViewController:alert animated:YES completion:nil];
+}
 - (void)handle:(UILongPressGestureRecognizer *)g {
     if (g.state != UIGestureRecognizerStateBegan) return;
     UIViewController *vc=self.controller;
@@ -378,6 +399,7 @@ static void CTGInstallProbe(UIViewController *vc) {
     if (p) { p.controller=vc; return; }
     p=[CTGDiagProbe new]; p.controller=vc;
     UILongPressGestureRecognizer *g=[[UILongPressGestureRecognizer alloc] initWithTarget:p action:@selector(handle:)]; g.minimumPressDuration=1.0; g.cancelsTouchesInView=NO; [bar addGestureRecognizer:g];
+    UILongPressGestureRecognizer *toggle=[[UILongPressGestureRecognizer alloc] initWithTarget:p action:@selector(toggle:)]; toggle.minimumPressDuration=1.0; toggle.numberOfTouchesRequired=2; toggle.cancelsTouchesInView=NO; [bar addGestureRecognizer:toggle];
     objc_setAssociatedObject(bar,@selector(CTGInstallProbe),p,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 #endif
 }
