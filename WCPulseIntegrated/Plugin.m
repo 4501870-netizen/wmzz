@@ -153,9 +153,6 @@ static const void *CTGOriginalTitleViewKey = &CTGOriginalTitleViewKey;
 static const void *CTGHeaderKey = &CTGHeaderKey;
 static const void *CTGApplyingKey = &CTGApplyingKey;
 static const NSInteger CTGGlassTag = 0x43544732;
-static const NSInteger CTGPinnedGlassTag = 0x43544733;
-static const void *CTGPinnedOriginalBackgroundKey = &CTGPinnedOriginalBackgroundKey;
-static const void *CTGPinnedOriginalRadiusKey = &CTGPinnedOriginalRadiusKey;
 
 static BOOL CTGGlobalEnabled(void);
 static BOOL CTGChatEnabled(void);
@@ -362,49 +359,9 @@ static void CTGRestore(UIViewController *vc) {
 static BOOL CTGSupportsIOS26(void) {
     return NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26;
 }
-static BOOL CTGViewHasPinnedContent(UIView *view, NSUInteger depth) {
-    if (depth > 5) return NO;
-    BOOL label = NO, image = NO;
-    for (UIView *child in view.subviews) {
-        if ([child isKindOfClass:UILabel.class] && ((UILabel *)child).text.length) label = YES;
-        if ([child isKindOfClass:UIImageView.class] && ((UIImageView *)child).image) image = YES;
-        if (CTGViewHasPinnedContent(child, depth + 1)) return YES;
-    }
-    return label && image;
-}
-static void CTGStylePinnedCards(UIView *root, UIView *coordinateRoot, NSUInteger depth) {
-    if (depth > 6) return;
-    for (UIView *view in root.subviews) {
-        CGRect frame = [view convertRect:view.bounds toView:coordinateRoot];
-        CGFloat width = CGRectGetWidth(coordinateRoot.bounds);
-        BOOL cardGeometry = CGRectGetMinY(frame) >= 45.0 && CGRectGetMinY(frame) < 270.0 &&
-            CGRectGetWidth(frame) >= width * 0.72 && CGRectGetHeight(frame) >= 48.0 &&
-            CGRectGetHeight(frame) <= 150.0;
-        if (cardGeometry && CTGViewHasPinnedContent(view, 0) && ![view viewWithTag:CTGPinnedGlassTag]) {
-            id effect = nil;
-            Class glassClass = NSClassFromString(@"UIGlassEffect");
-            if (glassClass) { effect = [[glassClass alloc] init]; @try { [effect setValue:@0 forKey:@"style"]; } @catch (__unused NSException *e) {} }
-            if (![effect isKindOfClass:UIVisualEffect.class]) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
-            UIVisualEffectView *plate = [[UIVisualEffectView alloc] initWithEffect:effect];
-            plate.tag = CTGPinnedGlassTag; plate.userInteractionEnabled = NO; plate.frame = view.bounds;
-            plate.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-            plate.layer.cornerRadius = 18.0; plate.clipsToBounds = YES;
-            objc_setAssociatedObject(view, CTGPinnedOriginalBackgroundKey, view.backgroundColor ?: UIColor.clearColor, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            objc_setAssociatedObject(view, CTGPinnedOriginalRadiusKey, @(view.layer.cornerRadius), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            view.backgroundColor = UIColor.clearColor; view.layer.cornerRadius = 18.0; view.clipsToBounds = YES;
-            [view insertSubview:plate atIndex:0];
-        }
-        CTGStylePinnedCards(view, coordinateRoot, depth + 1);
-    }
-}
-static void CTGApplyPinnedGlass(UIViewController *vc) {
-    if (!CTGSupportsIOS26() || !CTGIsChat(vc) || !vc.isViewLoaded) return;
-    CTGStylePinnedCards(vc.view, vc.view, 0);
-}
 static void CTGApply(UIViewController *vc) {
     if (!vc || objc_getAssociatedObject(vc, CTGApplyingKey)) return;
     if (!vc.isViewLoaded || !vc.view.window || !vc.navigationController) return;
-    CTGApplyPinnedGlass(vc);
     objc_setAssociatedObject(vc, CTGApplyingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (!CTGSupportsIOS26()) { CTGRestore(vc); objc_setAssociatedObject(vc, CTGApplyingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); return; }
     BOOL global=CTGGlobalEnabled(), chat=CTGIsChat(vc);
