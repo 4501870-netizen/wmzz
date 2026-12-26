@@ -160,10 +160,8 @@ static BOOL CTGGlobalEnabled(void);
 static BOOL CTGChatEnabled(void);
 static void CTGCollectLabels(UIView *root, UINavigationBar *bar, NSMutableArray<UILabel *> *out);
 
-// WCG-style dedicated title control: effect-backed capsule + native-styled text.
-static UIColor *CTGGlassRimColor(void);
-static UIColor *CTGGlassInnerHighlightColor(void);
-static void CTGRefreshGlassRim(CALayer *outer, CALayer *inner);
+// iOS 27 supplies the native liquid-glass contour and highlights.
+static UIVisualEffect *CTGSystemGlassEffect(void);
 
 @interface CTGTitleHeader : UIControl
 @property(nonatomic,strong) UIVisualEffectView *capsuleView;
@@ -186,18 +184,11 @@ static void CTGRefreshGlassRim(CALayer *outer, CALayer *inner);
         self.backgroundColor = UIColor.clearColor;
         self.clipsToBounds = NO;
         self.maximumWidth = 260.0;
-        id effect = nil;
-        Class cls = NSClassFromString(@"UIGlassEffect");
-        if (cls) { effect = [[cls alloc] init]; @try { [effect setValue:@0 forKey:@"style"]; } @catch (__unused NSException *e) {} }
-        if (![effect isKindOfClass:UIVisualEffect.class]) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
+        UIVisualEffect *effect = CTGSystemGlassEffect();
         _capsuleView = [[UIVisualEffectView alloc] initWithEffect:effect];
         _capsuleView.tag = CTGGlassTag;
         _capsuleView.userInteractionEnabled = NO;
         _capsuleView.clipsToBounds = YES;
-        _capsuleView.layer.borderWidth = 0.85;
-        _capsuleView.layer.borderColor = CTGGlassRimColor().CGColor;
-        _capsuleView.contentView.layer.borderWidth = 0.55;
-        _capsuleView.contentView.layer.borderColor = CTGGlassInnerHighlightColor().CGColor;
         [self addSubview:_capsuleView];
         _contentRow = [UIView new];
         _contentRow.backgroundColor = UIColor.clearColor;
@@ -291,7 +282,6 @@ static void CTGRefreshGlassRim(CALayer *outer, CALayer *inner);
     _capsuleView.frame = capsule;
     _capsuleView.layer.cornerRadius = h/2.0;
     _capsuleView.contentView.layer.cornerRadius = h/2.0;
-    CTGRefreshGlassRim(_capsuleView.layer, _capsuleView.contentView.layer);
     _capsuleView.contentView.clipsToBounds = YES;
     _contentRow.frame = capsule;
     CGFloat pad=12.0, x=pad;
@@ -312,14 +302,17 @@ static void CTGRefreshGlassRim(CALayer *outer, CALayer *inner);
         _memberLabel.hidden=(mw<=0); if(mw>0){_memberLabel.frame=CGRectMake(x+4,0,mw,h);x+=mw+4;}
         _muteImageView.hidden=(iw<=0); if(iw>0)_muteImageView.frame=CGRectMake(x+4,(h-iw)/2,iw,iw);
     }
-    _capsuleView.layer.shadowColor = UIColor.whiteColor.CGColor;
-    _capsuleView.layer.shadowOpacity = .16;
-    _capsuleView.layer.shadowRadius = 3.0;
-    _capsuleView.layer.shadowOffset = CGSizeZero;
-    _capsuleView.layer.masksToBounds = NO;
 }
 @end
 
+static UIVisualEffect *CTGSystemGlassEffect(void) {
+    Class glassClass = NSClassFromString(@"UIGlassEffect");
+    if (glassClass && [glassClass instancesRespondToSelector:@selector(init)]) {
+        id effect = [[glassClass alloc] init];
+        if ([effect isKindOfClass:UIVisualEffect.class]) return effect;
+    }
+    return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
+}
 static BOOL CTGGlobalEnabled(void) { return [NSUserDefaults.standardUserDefaults boolForKey:kTitleGlobal]; }
 static BOOL CTGChatEnabled(void) { return [NSUserDefaults.standardUserDefaults boolForKey:kTitleChat]; }
 static BOOL CTGIsChat(UIViewController *vc) {
@@ -368,24 +361,6 @@ static void CTGRestore(UIViewController *vc) {
 static BOOL CTGSupportsIOS26(void) {
     return NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26;
 }
-static UIColor *CTGGlassRimColor(void) {
-    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
-        // Restrained graphite contour like the native iOS glass input pill.
-        CGFloat alpha = traits.userInterfaceStyle == UIUserInterfaceStyleDark ? 0.40 : 0.18;
-        return [UIColor colorWithWhite:0.0 alpha:alpha];
-    }];
-}
-static UIColor *CTGGlassInnerHighlightColor(void) {
-    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
-        CGFloat alpha = traits.userInterfaceStyle == UIUserInterfaceStyleDark ? 0.12 : 0.42;
-        return [UIColor colorWithWhite:1.0 alpha:alpha];
-    }];
-}
-static void CTGRefreshGlassRim(CALayer *outer, CALayer *inner) {
-    outer.borderColor = CTGGlassRimColor().CGColor;
-    inner.borderColor = CTGGlassInnerHighlightColor().CGColor;
-}
-
 static void CTGApply(UIViewController *vc) {
     if (!vc || objc_getAssociatedObject(vc, CTGApplyingKey)) return;
     if (!vc.isViewLoaded || !vc.view.window || !vc.navigationController) return;
@@ -618,19 +593,12 @@ static void StylePinnedRow(UIView *row) {
         plate.layer.backgroundColor=UIColor.clearColor.CGColor;
         plate.layer.cornerRadius=capsuleRadius;
         plate.layer.masksToBounds=YES;
-        id effect=nil; Class glassClass=NSClassFromString(@"UIGlassEffect");
-        if (glassClass) { effect=[[glassClass alloc] init]; @try { [effect setValue:@0 forKey:@"style"]; } @catch (__unused NSException *e) {} }
-        if (![effect isKindOfClass:UIVisualEffect.class]) effect=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
-        UIVisualEffectView *glass=[[UIVisualEffectView alloc] initWithEffect:effect];
+        plate.layer.cornerRadius=capsuleRadius;
+        plate.layer.masksToBounds=YES;
+        UIVisualEffectView *glass=[[UIVisualEffectView alloc] initWithEffect:CTGSystemGlassEffect()];
         glass.userInteractionEnabled=NO; glass.frame=plate.bounds;
         glass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-        glass.layer.cornerRadius=capsuleRadius; glass.clipsToBounds=YES; glass.layer.borderWidth=0.85;
-        glass.layer.borderColor=CTGGlassRimColor().CGColor;
-        glass.contentView.layer.borderWidth=0.55;
-        glass.contentView.layer.borderColor=CTGGlassInnerHighlightColor().CGColor;
-        CTGRefreshGlassRim(glass.layer, glass.contentView.layer);
-        glass.layer.shadowColor=UIColor.blackColor.CGColor; glass.layer.shadowOpacity=0.16;
-        glass.layer.shadowRadius=2.0; glass.layer.shadowOffset=CGSizeZero;
+        glass.layer.cornerRadius=capsuleRadius; glass.clipsToBounds=YES;
         [plate insertSubview:glass atIndex:0];
         objc_setAssociatedObject(plate,WCPinGlassKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
