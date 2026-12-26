@@ -12,6 +12,7 @@ static const NSInteger CTGGlassTag = 0x43544732;
 
 static BOOL CTGGlobalEnabled(void);
 static BOOL CTGChatEnabled(void);
+static void CTGCollectLabels(UIView *root, UINavigationBar *bar, NSMutableArray<UILabel *> *out);
 
 // WCG-style dedicated title control: effect-backed capsule + native-styled text.
 @interface CTGTitleHeader : UIControl
@@ -33,6 +34,11 @@ static BOOL CTGChatEnabled(void);
     NSMutableString *report = [NSMutableString stringWithFormat:@"[ChatTitleGlass diag]\\ncontroller=%@\\nnavBar=%@ bounds=%@\\ntitleView=%@ frame=%@\\nheader frame=%@ size=%@ maxW=%.1f\\nlabel frame=%@ textLen=%lu\\nglobal=%d chat=%d\\n", NSStringFromClass(vc.class), NSStringFromClass(bar.class), NSStringFromCGRect(bar.bounds), NSStringFromClass(item.titleView.class), NSStringFromCGRect(item.titleView.frame), NSStringFromCGRect(self.frame), NSStringFromCGSize([self intrinsicContentSize]), self.maximumWidth, NSStringFromCGRect(self.titleLabel.frame), (unsigned long)self.titleLabel.text.length, CTGGlobalEnabled(), CTGChatEnabled()];
     for (UIView *v in bar.subviews) {
         [report appendFormat:@"barChild=%@ frame=%@ hidden=%d\\n", NSStringFromClass(v.class), NSStringFromCGRect(v.frame), v.hidden];
+    }
+    NSUInteger n=0;
+    for (UILabel *candidate in labels) {
+        CGRect f=[candidate convertRect:candidate.bounds toView:bar];
+        [report appendFormat:@"label%lu frame=%@ len=%lu class=%@\\n",(unsigned long)n++,NSStringFromCGRect(f),(unsigned long)candidate.text.length,NSStringFromClass(candidate.class)];
     }
     UIPasteboard.generalPasteboard.string = report;
     UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
@@ -133,21 +139,29 @@ static BOOL CTGIsChat(UIViewController *vc) {
     NSString *n = NSStringFromClass(vc.class).lowercaseString;
     return [n containsString:@"basemsgcontent"] || [n containsString:@"chat"] || [n containsString:@"msgcontent"] || [n containsString:@"session"];
 }
-static UILabel *CTGFindNavLabel(UINavigationBar *bar) {
-    UILabel *best=nil; CGFloat mid=CGRectGetMidX(bar.bounds);
-    for (UIView *v in bar.subviews) {
+static void CTGCollectLabels(UIView *root, UINavigationBar *bar, NSMutableArray<UILabel *> *out) {
+    for (UIView *v in root.subviews) {
         if ([v isKindOfClass:UILabel.class]) {
-            UILabel *l=(UILabel *)v; CGRect f=[l convertRect:l.bounds toView:bar];
-            if (!l.hidden && l.alpha>.1 && CGRectGetMidY(f)>0 && CGRectGetMidY(f)<CGRectGetHeight(bar.bounds) && fabs(CGRectGetMidX(f)-mid)<CGRectGetWidth(bar.bounds)*.36 && l.text.length) {
-                if (!best || CGRectGetMidY(f)<CGRectGetMidY([best convertRect:best.bounds toView:bar])) best=l;
-            }
+            UILabel *l=(UILabel *)v;
+            if (!l.hidden && l.alpha>.1 && l.text.length) [out addObject:l];
         }
-        for (UIView *c in v.subviews) if ([c isKindOfClass:UILabel.class]) {
-            UILabel *l=(UILabel *)c; CGRect f=[l convertRect:l.bounds toView:bar];
-            if (!l.hidden && l.alpha>.1 && CGRectGetMidY(f)>0 && CGRectGetMidY(f)<CGRectGetHeight(bar.bounds) && fabs(CGRectGetMidX(f)-mid)<CGRectGetWidth(bar.bounds)*.36 && l.text.length) {
-                if (!best || CGRectGetMidY(f)<CGRectGetMidY([best convertRect:best.bounds toView:bar])) best=l;
-            }
-        }
+        CTGCollectLabels(v,bar,out);
+    }
+}
+static UILabel *CTGFindNavLabel(UINavigationBar *bar) {
+    NSMutableArray<UILabel *> *labels=[NSMutableArray array];
+    CTGCollectLabels(bar,bar,labels);
+    CGFloat mid=CGRectGetMidX(bar.bounds), bestScore=CGFLOAT_MAX;
+    UILabel *best=nil;
+    for (UILabel *l in labels) {
+        CGRect f=[l convertRect:l.bounds toView:bar];
+        if (CGRectIsEmpty(f) || CGRectGetMidY(f)<0 || CGRectGetMidY(f)>CGRectGetHeight(bar.bounds)) continue;
+        CGFloat dx=fabs(CGRectGetMidX(f)-mid);
+        if (dx>CGRectGetWidth(bar.bounds)*.42) continue;
+        // Prefer centered, visible labels with substantial text width; avoid
+        // one-character badges by weighting label width without reading text.
+        CGFloat score=dx + MAX(0.0, 90.0-CGRectGetWidth(f))*0.18;
+        if (!best || score<bestScore) { best=l; bestScore=score; }
     }
     return best;
 }
@@ -176,7 +190,7 @@ static void CTGApply(UIViewController *vc) {
         objc_setAssociatedObject(vc,CTGOriginalTitleKey,item.title ?: @"",OBJC_ASSOCIATION_COPY_NONATOMIC);
         objc_setAssociatedObject(vc,CTGOriginalTitleViewKey,item.titleView,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         UILabel *native=CTGFindNavLabel(vc.navigationController.navigationBar);
-        NSString *text=item.titleView.accessibilityLabel ?: item.title ?: native.text ?: @"";
+        NSString *text=native.text ?: item.title ?: item.titleView.accessibilityLabel ?: @"";
         header=[[CTGTitleHeader alloc] initWithFrame:CGRectMake(0,0,96,44)];
         header.maximumWidth=MAX(96, CGRectGetWidth(vc.view.bounds)-132.0);
         objc_setAssociatedObject(header, CTGControllerKey, vc, OBJC_ASSOCIATION_ASSIGN);
