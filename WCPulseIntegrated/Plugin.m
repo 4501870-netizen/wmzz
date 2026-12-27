@@ -105,44 +105,34 @@ static void ItemDataUpdate(id self, SEL cmd, __unsafe_unretained id data) {
 }
 static void TitleInstallLayout(id self, SEL cmd);
 static void TitleInstallAppear(id self, SEL cmd, BOOL animated);
-static void InputInstallLayout(id self, SEL cmd);
 static void PinnedRowLayout(id self, SEL cmd);
 static void InstallInputForController(id self);
-static void HookControllerOverrides(void) {
-    int count = objc_getClassList(NULL, 0);
-    if (count <= 0) return;
-    Class *classes = (__unsafe_unretained Class *)calloc((size_t)count, sizeof(Class));
-    if (!classes) return;
-    count = objc_getClassList(classes, count);
-    Class base = UIViewController.class;
-    SEL layout = @selector(viewDidLayoutSubviews), will = @selector(viewWillAppear:), did = @selector(viewDidAppear:);
-    for (int i=0; i<count; i++) {
-        Class cls=classes[i]; if (!cls || cls==base || class_isMetaClass(cls)) continue;
-        BOOL isVC=NO; for (Class p=class_getSuperclass(cls); p; p=class_getSuperclass(p)) if (p==base) { isVC=YES; break; }
-        if (!isVC) continue;
-        unsigned int n=0; Method *methods=class_copyMethodList(cls,&n);
-        for (unsigned int j=0;j<n;j++) { SEL s=method_getName(methods[j]); if (s==layout) Hook(cls,s,(IMP)TitleInstallLayout,method_getTypeEncoding(methods[j])); else if (s==will||s==did) Hook(cls,s,(IMP)TitleInstallAppear,method_getTypeEncoding(methods[j])); }
-        free(methods);
-    }
-    free(classes);
-}
 static void InstallUnreadHooks(void) {
     if (!gOriginals) gOriginals = [NSMutableDictionary dictionary];
-    // Hook the base implementations and every loaded controller override so
-    // global mode also runs on WeChat pages that implement their own layout.
+
+    // Never enumerate the process class table here. Some iOS 16 runtimes and
+    // other injected tweaks can change the table while WeChat is starting;
+    // the old objc_getClassList/class_copyMethodList sweep was unsafe.
+    NSArray *controllerNames = @[
+        @"BaseMsgContentViewController", @"ChatViewController",
+        @"NewMainFrameViewController", @"MainFrameViewController",
+        @"MMWebViewController", @"ContactProfileViewController",
+        @"FindFriendViewController"
+    ];
+    for (NSString *name in controllerNames) {
+        Class controller = WCClass(name); if (!controller) continue;
+        Hook(controller, @selector(viewDidLayoutSubviews), (IMP)TitleInstallLayout, "v@:");
+        Hook(controller, @selector(viewWillAppear:), (IMP)TitleInstallAppear, "v@:B");
+        Hook(controller, @selector(viewDidAppear:), (IMP)TitleInstallAppear, "v@:B");
+    }
     Hook(WCClass(@"UIViewController"), @selector(viewDidLayoutSubviews), (IMP)TitleInstallLayout, "v@:");
     Hook(WCClass(@"UIViewController"), @selector(viewWillAppear:), (IMP)TitleInstallAppear, "v@:B");
     Hook(WCClass(@"UIViewController"), @selector(viewDidAppear:), (IMP)TitleInstallAppear, "v@:B");
-    HookControllerOverrides();
+
     Hook(WCClass(@"MMMsgCommonTipsView"), @selector(layoutSubviews), (IMP)PinnedRowLayout, "v@:");
     Class cls = WCClass(@"MainFrameItemView");
     Hook(cls, NSSelectorFromString(@"updateMessageLabel"), (IMP)ItemMessageUpdate, "v@:");
     Hook(cls, NSSelectorFromString(@"updateWithCellData:"), (IMP)ItemDataUpdate, "v24@0:8@16");
-    for (NSString *name in @[@"BaseMsgContentViewController", @"ChatViewController"]) {
-        Class chat = WCClass(name); if (!chat) continue;
-        Hook(chat, @selector(viewDidAppear:), (IMP)InputInstallLayout, "v@:B");
-        Hook(chat, @selector(viewDidLayoutSubviews), (IMP)InputInstallLayout, "v@:");
-    }
 }
 
 #import <UIKit/UIKit.h>
@@ -663,24 +653,6 @@ static void PinnedRowLayout(id self, SEL cmd) {
     if (!WCPulseEnterHook(self,cmd)) return;
     @try { IMP old=Original(self,cmd); if(old)((void(*)(id,SEL))old)(self,cmd); StylePinnedRow((UIView *)self); }
     @finally { WCPulseLeaveHook(self,cmd); }
-}
-static void InputInstallLayout(id self, SEL cmd) {
-    if (!WCPulseEnterHook(self, cmd)) return;
-    @try {
-        IMP old = Original(self, cmd);
-        if (old) ((void (*)(id, SEL))old)(self, cmd);
-        InstallInputForController(self);
-        CTGApply((UIViewController *)self);
-        __weak UIViewController *weakVC = (UIViewController *)self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (weakVC) InstallInputForController(weakVC);
-        });
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (weakVC) InstallInputForController(weakVC);
-        });
-    } @finally {
-        WCPulseLeaveHook(self, cmd);
-    }
 }
 @interface WCPulseInputQuickActionsViewController : UITableViewController @end
 @implementation WCPulseInputQuickActionsViewController
