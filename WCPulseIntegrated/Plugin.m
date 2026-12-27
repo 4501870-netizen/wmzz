@@ -469,6 +469,10 @@ static void TitleInstallLayout(id self, SEL cmd) {
         IMP old = Original(self, cmd);
         if (old) ((void (*)(id, SEL))old)(self, cmd);
         CTGApply((UIViewController *)self);
+        InstallInputForController(self);
+        __weak UIViewController *weakVC = (UIViewController *)self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (weakVC) InstallInputForController(weakVC); });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (weakVC) InstallInputForController(weakVC); });
     } @finally {
         WCPulseLeaveHook(self, cmd);
     }
@@ -479,6 +483,7 @@ static void TitleInstallAppear(id self, SEL cmd, BOOL animated) {
         IMP old = Original(self, cmd);
         if (old) ((void (*)(id, SEL, BOOL))old)(self, cmd, animated);
         CTGApply((UIViewController *)self);
+        InstallInputForController(self);
     } @finally {
         WCPulseLeaveHook(self, cmd);
     }
@@ -487,6 +492,7 @@ static void TitleInstallAppear(id self, SEL cmd, BOOL animated) {
 static const void *kInputTargetKey = &kInputTargetKey;
 static const void *kInputRightGestureKey = &kInputRightGestureKey;
 static const void *kInputLeftGestureKey = &kInputLeftGestureKey;
+static const void *kInputPanGestureKey = &kInputPanGestureKey;
 static NSString *const kInputEnabled = @"wcpulser.inputQuickActions.enabled";
 static NSString *const kInputRight = @"wcpulser.inputQuickActions.right";
 static NSString *const kInputLeft = @"wcpulser.inputQuickActions.left";
@@ -532,27 +538,47 @@ static void InputSend(UIViewController *vc, NSString *text) {
     }
     InputToast(vc, @"暂时无法发送");
 }
+static BOOL IsUsableInputView(UIView *view) {
+    if (!view || view.hidden || view.alpha < 0.05 || !view.userInteractionEnabled) return NO;
+    if (CGRectGetWidth(view.bounds) < 80.0 || CGRectGetHeight(view.bounds) < 10.0) return NO;
+    if ([view isKindOfClass:UITextView.class]) return ((UITextView *)view).editable;
+    if ([view isKindOfClass:UITextField.class]) return ((UITextField *)view).enabled;
+    NSString *name = NSStringFromClass(view.class).lowercaseString;
+    return ([name containsString:@"textview"] || [name containsString:@"textfield"] ||
+            [name containsString:@"growingtext"] || [name containsString:@"chatinput"] ||
+            [name containsString:@"inputtext"]) && [view respondsToSelector:NSSelectorFromString(@"setText:")];
+}
 static UIView *FindInputView(UIView *root) {
-    if ([root isKindOfClass:UITextView.class] || [root isKindOfClass:UITextField.class]) return root;
-    NSString *name = NSStringFromClass(root.class).lowercaseString;
-    if (([name containsString:@"textview"] || [name containsString:@"textfield"] || [name containsString:@"growingtext"] || [name containsString:@"chatinput"]) && [root respondsToSelector:NSSelectorFromString(@"setText:")]) return root;
-    for (UIView *child in root.subviews) { UIView *found = FindInputView(child); if (found) return found; }
-    return nil;
+    if (!root) return nil;
+    if (IsUsableInputView(root)) return root;
+    // Prefer the editable input itself over unrelated text views in the chat.
+    UIView *best = nil;
+    for (UIView *child in root.subviews) {
+        UIView *candidate = FindInputView(child);
+        if (!candidate) continue;
+        if (!best) best = candidate;
+        NSString *name = NSStringFromClass(candidate.class).lowercaseString;
+        if ([candidate isKindOfClass:UITextView.class] || [name containsString:@"growingtext"] || [name containsString:@"chatinput"]) best = candidate;
+    }
+    return best;
 }
 static UIView *FindClassView(UIView *root, NSString *needle) {
     if ([NSStringFromClass(root.class) containsString:needle]) return root;
     for (UIView *child in root.subviews) { UIView *found = FindClassView(child,needle); if (found) return found; }
     return nil;
 }
-@interface WCPulseInputGestureTarget : NSObject
+@interface WCPulseInputGestureTarget : NSObject <UIGestureRecognizerDelegate>
 @property(nonatomic,weak) UIViewController *controller;
 @property(nonatomic,weak) UIView *input;
 - (void)swipe:(UISwipeGestureRecognizer *)gesture;
+- (void)pan:(UIPanGestureRecognizer *)gesture;
 @end
 @implementation WCPulseInputGestureTarget
-- (void)swipe:(UISwipeGestureRecognizer *)gesture {
-    if (gesture.state != UIGestureRecognizerStateEnded || !self.controller || !self.input) return;
-    BOOL right = (gesture.direction & UISwipeGestureRecognizerDirectionRight) != 0;
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return YES;
+}
+- (void)runActionRight:(BOOL)right {
+    if (!self.controller || !self.input) return;
     NSInteger action = [NSUserDefaults.standardUserDefaults integerForKey:right ? kInputRight : kInputLeft];
     if (action == 0) return;
     NSString *text = InputText(self.input); UIPasteboard *board = UIPasteboard.generalPasteboard;
@@ -567,16 +593,32 @@ static UIView *FindClassView(UIView *root, NSString *needle) {
     }
     InputFeedback();
 }
+- (void)swipe:(UISwipeGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateEnded) return;
+    [self runActionRight:(gesture.direction & UISwipeGestureRecognizerDirectionRight) != 0];
+}
+- (void)pan:(UIPanGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateEnded) return;
+    CGPoint velocity = [gesture velocityInView:gesture.view];
+    if (fabs(velocity.x) < 120.0 || fabs(velocity.x) < fabs(velocity.y)) return;
+    [self runActionRight:velocity.x > 0.0];
+}
 @end
 static void InstallInputQuickActions(UIViewController *vc) {
     if (!vc || !vc.isViewLoaded || ![NSUserDefaults.standardUserDefaults boolForKey:kInputEnabled]) return;
-    UIView *container = FindClassView(vc.view, @"MMInputToolView"); if (!container) return;
-    UIView *input = FindInputView(container); if (!input) return;
+    UIView *container = FindClassView(vc.view, @"MMInputToolView");
+    UIView *input = container ? FindInputView(container) : FindInputView(vc.view);
+    if (!input) return;
     WCPulseInputGestureTarget *target = objc_getAssociatedObject(input,kInputTargetKey);
     if (!target) { target = [WCPulseInputGestureTarget new]; objc_setAssociatedObject(input,kInputTargetKey,target,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     target.controller = vc; target.input = input;
     if (!objc_getAssociatedObject(input,kInputRightGestureKey)) { UISwipeGestureRecognizer *gesture = [[UISwipeGestureRecognizer alloc] initWithTarget:target action:@selector(swipe:)]; gesture.direction = UISwipeGestureRecognizerDirectionRight; gesture.cancelsTouchesInView = NO; [input addGestureRecognizer:gesture]; objc_setAssociatedObject(input,kInputRightGestureKey,gesture,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     if (!objc_getAssociatedObject(input,kInputLeftGestureKey)) { UISwipeGestureRecognizer *gesture = [[UISwipeGestureRecognizer alloc] initWithTarget:target action:@selector(swipe:)]; gesture.direction = UISwipeGestureRecognizerDirectionLeft; gesture.cancelsTouchesInView = NO; [input addGestureRecognizer:gesture]; objc_setAssociatedObject(input,kInputLeftGestureKey,gesture,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    if (!objc_getAssociatedObject(input,kInputPanGestureKey)) {
+        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:target action:@selector(pan:)];
+        pan.cancelsTouchesInView = NO; pan.maximumNumberOfTouches = 1; pan.delegate = target;
+        [input addGestureRecognizer:pan]; objc_setAssociatedObject(input,kInputPanGestureKey,pan,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
 }
 static void InstallInputForController(id self) { InstallInputQuickActions((UIViewController *)self); }
 
@@ -629,6 +671,13 @@ static void InputInstallLayout(id self, SEL cmd) {
         if (old) ((void (*)(id, SEL))old)(self, cmd);
         InstallInputForController(self);
         CTGApply((UIViewController *)self);
+        __weak UIViewController *weakVC = (UIViewController *)self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (weakVC) InstallInputForController(weakVC);
+        });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (weakVC) InstallInputForController(weakVC);
+        });
     } @finally {
         WCPulseLeaveHook(self, cmd);
     }
