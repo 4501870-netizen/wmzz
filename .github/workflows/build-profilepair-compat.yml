@@ -1,0 +1,38 @@
+name: Build WCProfilePair Compatibility
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Private wcb source commit SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  rootless:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: 4501870-netizen/wcb
+          ref: ${{ inputs.source }}
+          token: ${{ secrets.WCB_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: WCProfilePair
+      - name: Prepare compiler and iOS SDK
+        run: |
+          if ! command -v ld.lld || ! command -v clang; then sudo apt-get update && sudo apt-get install -y clang lld; fi
+          curl -fsSL --retry 3 https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz | tar -xJ -C "$RUNNER_TEMP"
+      - name: Compile private source and seal outputs
+        env:
+          SDK: ${{ runner.temp }}/iPhoneOS16.5.sdk
+        run: |
+          sh WCProfilePair/build.sh > "$RUNNER_TEMP/report" 2>&1 || { grep -E 'error:|warning:|ld.lld:|not found' "$RUNNER_TEMP/report" | head -15; exit 1; }
+          tar -C WCProfilePair/packages -czf - . | openssl cms -encrypt -binary -aes256 -outform DER -out build.cms WCProfilePair/recipient.pem
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sealed-profilepair
+          path: build.cms
+          retention-days: 3
+          if-no-files-found: error
