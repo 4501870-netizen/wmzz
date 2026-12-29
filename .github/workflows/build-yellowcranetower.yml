@@ -1,0 +1,51 @@
+name: Build YellowCraneTower
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Private wcb source commit SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: 4501870-netizen/wcb
+          ref: ${{ inputs.source }}
+          token: ${{ secrets.WCB_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: YellowCraneTower
+      - name: Prepare compiler and iOS SDK
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang lld llvm
+          curl -fsSL --retry 3 https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz | tar -xJ -C "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_linux_x86_64 -o "$RUNNER_TEMP/ldid"
+          chmod +x "$RUNNER_TEMP/ldid"
+      - name: Compile private source, verify packages and seal outputs
+        env:
+          IPHONEOS_SDK: ${{ runner.temp }}/iPhoneOS16.5.sdk
+        run: |
+          export PATH="$RUNNER_TEMP:$PATH"
+          mkdir "$RUNNER_TEMP/project"
+          tar -xzf YellowCraneTower/Source.tar.gz -C "$RUNNER_TEMP/project"
+          cd "$RUNNER_TEMP/project/YellowCraneTower"
+          python3 build.py > "$RUNNER_TEMP/build-report" 2>&1 || { tail -45 "$RUNNER_TEMP/build-report"; exit 1; }
+          python3 verify.py > "$RUNNER_TEMP/package-report" 2>&1 || { cat "$RUNNER_TEMP/package-report"; exit 1; }
+          cd ..
+          mkdir deliverables
+          cp YellowCraneTower_0.3.8_*.deb YellowCraneTower_0.3.8_Source.zip deliverables/
+          cp .build/Rootless/var/jb/Library/MobileSubstrate/DynamicLibraries/RascalYellowCraneTower.dylib deliverables/YellowCraneTower_0.3.8.dylib
+          cp YellowCraneTower/build/verification.json YellowCraneTower/build/package-verification.json deliverables/
+          tar -C deliverables -czf - . | openssl cms -encrypt -binary -aes256 -outform DER -out "$GITHUB_WORKSPACE/build.cms" "$GITHUB_WORKSPACE/YellowCraneTower/recipient.pem"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sealed-yellowcranetower
+          path: build.cms
+          retention-days: 3
+          if-no-files-found: error
