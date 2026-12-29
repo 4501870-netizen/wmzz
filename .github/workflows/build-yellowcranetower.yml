@@ -35,8 +35,8 @@ jobs:
           mkdir "$RUNNER_TEMP/project"
           tar -xzf YellowCraneTower/Source.tar.gz -C "$RUNNER_TEMP/project"
           cd "$RUNNER_TEMP/project/YellowCraneTower"
-          python3 build.py > "$RUNNER_TEMP/build-report" 2>&1 || { tail -45 "$RUNNER_TEMP/build-report"; exit 1; }
-          python3 verify.py > "$RUNNER_TEMP/package-report" 2>&1 || { cat "$RUNNER_TEMP/package-report"; exit 1; }
+          python3 build.py > "$RUNNER_TEMP/build-report" 2>&1 || { rg 'error:|ld.lld:|Error:|AssertionError:' "$RUNNER_TEMP/build-report" | head -20; exit 1; }
+          python3 verify.py > "$RUNNER_TEMP/package-report" 2>&1 || { rg 'Error:|AssertionError:' "$RUNNER_TEMP/package-report" | head -20; exit 1; }
           cd ..
           mkdir deliverables
           cp YellowCraneTower_0.3.8_*.deb YellowCraneTower_0.3.8_Source.zip deliverables/
