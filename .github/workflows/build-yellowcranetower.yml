@@ -39,8 +39,8 @@ jobs:
           python3 verify.py > "$RUNNER_TEMP/package-report" 2>&1 || { rg 'Error:|AssertionError:' "$RUNNER_TEMP/package-report" | head -20; exit 1; }
           cd ..
           mkdir deliverables
-          cp YellowCraneTower_0.3.8_*.deb YellowCraneTower_0.3.8_Source.zip deliverables/
-          cp .build/Rootless/var/jb/Library/MobileSubstrate/DynamicLibraries/RascalYellowCraneTower.dylib deliverables/YellowCraneTower_0.3.8.dylib
+          cp YellowCraneTower_0.3.9_*.deb YellowCraneTower_0.3.9_Source.zip deliverables/
+          cp .build/Rootless/var/jb/Library/MobileSubstrate/DynamicLibraries/RascalYellowCraneTower.dylib deliverables/YellowCraneTower_0.3.9.dylib
           cp YellowCraneTower/build/verification.json YellowCraneTower/build/package-verification.json deliverables/
           tar -C deliverables -czf - . | openssl cms -encrypt -binary -aes256 -outform DER -out "$GITHUB_WORKSPACE/build.cms" "$GITHUB_WORKSPACE/YellowCraneTower/recipient.pem"
       - uses: actions/upload-artifact@v4
